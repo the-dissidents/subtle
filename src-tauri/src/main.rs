@@ -130,6 +130,7 @@ fn main() {
             open_devtools,
             make_panic,
             take_pending_files,
+            get_webview_version,
         ])
         .build(ctx)
         .expect("error while building tauri application");
@@ -151,6 +152,11 @@ fn main() {
         #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
         let _ = (app, event);
     });
+}
+
+#[tauri::command]
+fn get_webview_version() -> Result<String, String> {
+    tauri::webview_version().map_err(|e| e.to_string())
 }
 
 #[tauri::command]

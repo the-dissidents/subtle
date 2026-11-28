@@ -58,7 +58,8 @@ onMount(async () => {
   if (btn !== 'ok')
     return close();
 
-  const writer = new ASSWriter(Source.subs);
+  const writer = new ASSWriter(Source.subs)
+    .useStyles(styles.filter((x) => x.use && x.count > 0).map((x) => x.style));
   for (const [name, setting] of fonts)
     if (setting.used && setting.subset.type == 'ok')
       writer.embeddFontData(

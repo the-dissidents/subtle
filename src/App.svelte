@@ -238,7 +238,8 @@ observer.observe({ type: 'paint', buffered: true });
 <svelte:window
   onload={async () => {
     const time = performance.now();
-    void getVersion().then((x) => Debug.info(`------ SUBTLE ${x} on ${Basic.architecture} ${Basic.platform} ${Basic.osVersion} | load time: ${time}`));
+    const version = await MAPI.getWebviewVersion();
+    void getVersion().then((x) => Debug.info(`------ SUBTLE ${x} on ${Basic.architecture} ${Basic.platform} ${Basic.osVersion} webview=${version} | load time: ${time}`));
     await Source.init();
     for (const file of await MAPI.takePendingFiles())
       await openFileFromOS(file);

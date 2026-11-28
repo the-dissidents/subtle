@@ -495,6 +495,10 @@ export const MAPI = {
         await invoke<void>('open_devtools');
     },
 
+    async getWebviewVersion() {
+        return await invoke<string>('get_webview_version');
+    },
+
     async pushHistory(data: string) {
         await invoke<void>('push_history', { data });
     },

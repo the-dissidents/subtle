@@ -364,22 +364,47 @@ export class ASSWriter implements SubtitleWriter {
     #styleNames = new Map<SubtitleStyle, string>();
     #fonts: ASSAttachment[] = [];
     #defaultWrapStyle = WrapStyle.Balanced;
+    /** If set, only these styles are exported. */
+    #useStyles: ReadonlySet<SubtitleStyle> | undefined;
 
     constructor(private subs: Subtitles) {
-        const mangle = (name: string) =>
-            SubtitleTools.getUniqueStyleName(
-                this.subs, `${name.replace(',', '_')}_${this.#styleNames.size}`);
+        this.#buildStyleNames();
+    }
 
-        // `Default` seems to be a case-insensitive reserved word in the SSA format that always
-        // points to the built-in default style; also the fields of dialogue lines are not
-        // permitted to contain commas. As a consequence, if we have a style name in conflict with
-        // this we must mangle it.
-        for (const style of subs.styles) {
+    #buildStyleNames() {
+        this.#styleNames.clear();
+        const mangle = (style: SubtitleStyle) =>
+            SubtitleTools.getUniqueStyleName(
+                this.subs, `${style.name.replace(',', '_')}_${this.#styleNames.size}`);
+
+        for (const style of this.#exportedStyles()) {
+            // `Default` seems to be a case-insensitive reserved word in the SSA format that always
+            // points to the built-in default style; also, the fields of dialogue lines are not
+            // permitted to contain commas. As a consequence, if we have a style name in conflict
+            // with this we must mangle it.
             if (style.name.toLowerCase() == 'default' || style.name.includes(','))
-                this.#styleNames.set(style, mangle(style.name));
+                this.#styleNames.set(style, mangle(style));
             else
                 this.#styleNames.set(style, style.name);
         }
+    }
+
+    /** Only export these styles (in both the style section and the dialogue lines). */
+    useStyles(styles: Iterable<SubtitleStyle> | undefined) {
+        this.#useStyles = styles === undefined ? undefined : new Set(styles);
+        this.#buildStyleNames();
+        return this;
+    }
+
+    #isStyleExported(style: SubtitleStyle) {
+        return this.#useStyles === undefined || this.#useStyles.has(style);
+    }
+
+    /** The exported styles, in declaration order. */
+    #exportedStyles() {
+        return this.#useStyles === undefined
+            ? this.subs.styles
+            : this.subs.styles.filter((x) => this.#useStyles!.has(x));
     }
 
     // TODO: option: emitASS2
@@ -415,7 +440,7 @@ export class ASSWriter implements SubtitleWriter {
 
     private writeBody() {
         let result = '';
-        const reverseStyles = this.subs.styles.toReversed();
+        const reverseStyles = this.#exportedStyles().toReversed();
         const entries = this.#useEntries ?? this.subs.entries;
         for (const entry of entries) {
             const t0 = Basic.formatTimestamp(entry.start, 2);
@@ -461,7 +486,7 @@ export class ASSWriter implements SubtitleWriter {
 
         subs.entries.forEach(
             (e) => e.texts.forEach(
-                (_, s) => wrapStatistics[s.wrapStyle]++));
+                (_, s) => { if (this.#isStyleExported(s)) wrapStatistics[s.wrapStyle]++; }));
 
         const max = Math.max(...Object.values(wrapStatistics));
         if (wrapStatistics[WrapStyle.Balanced] == max)
@@ -487,7 +512,7 @@ WrapStyle: ${this.#defaultWrapStyle}
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 `;
-        for (const s of subs.styles) {
+        for (const s of this.#exportedStyles()) {
             const styleName = this.#styleNames.get(s);
             Debug.assert(styleName !== undefined);
 
