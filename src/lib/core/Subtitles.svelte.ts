@@ -48,8 +48,8 @@ export const ZStyleBase = z.object({
 export const ZMetadata = z.object({
     title:         z._default(z.string(), ''),
     language:      z._default(z.string(), ''),
-    width:         z._default(z.int().check(z.positive()), 1920),
-    height:        z._default(z.int().check(z.positive()), 1080),
+    width:         z._default(z.number().check(z.positive()), 1920),
+    height:        z._default(z.number().check(z.positive()), 1080),
     scalingFactor: z._default(z.number().check(z.positive()), 1),
     framerate:     z._default(z.nullable(z.number().check(z.positive())), null),
     special: z.object({
