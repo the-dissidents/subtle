@@ -763,6 +763,8 @@
     "language": "语言",
     "match-video-framerate": "设为视频帧率",
     "match-video-resolution": "设为视频分辨率",
+    "playback-offset": "播放时间偏移",
+    "playback-offset-d": "相对于字幕时间轴平移播放所用的媒体时间，单位为秒。媒体时间等于字幕时间加上此值，因此正值表示媒体比字幕超前。此设置只影响播放和预览，不会改变字幕条目的时间。",
     "remove-all-unused": "删除所有未使用的样式",
     "resolution": "分辨率",
     "scaling": "缩放",

@@ -32,14 +32,18 @@ export type PlayArea = {
 }
 
 const loadState = writable<LoadState>('empty');
-let position = 0,
-    duration = 0;
+// Position in media time, as reported by the player.
+let mediaPosition = 0;
+// Position in subtitle time, used when there is no player to report one.
+let idlePosition = 0;
+let duration = 0;
 
 const me = {};
 void tick().then(() => {
     MediaPlayerInterface.onPlayback.bind(me, async (pos) => {
-        position = pos;
-        Playback.onPositionChanged.dispatch(pos);
+        mediaPosition = pos;
+        const position = Playback.position;
+        Playback.onPositionChanged.dispatch(position);
 
         if (Playback.isPlaying) {
             const playArea = Playback.playArea.value;
@@ -52,14 +56,45 @@ void tick().then(() => {
             }
         }
     })
+
+    // The offset maps between media time and subtitle time, so a change to it
+    // changes the current position without the player having moved.
+    let appliedOffset = 0;
+    const refreshPosition = () => {
+        if (Playback.offset === appliedOffset) return;
+        appliedOffset = Playback.offset;
+        if (Playback.player !== null)
+            Playback.onPositionChanged.dispatch(Playback.position);
+    };
+    Source.onSubtitlesChanged.bind(me, (type) => {
+        if (type == ChangeType.Metadata) refreshPosition();
+    });
+    Source.onSubtitleObjectReload.bind(me, refreshPosition);
 });
 
 export const Playback = {
-    get position() { return position; },
+    /** Media time is subtitle time shifted by this amount. */
+    get offset() { return Source.subs.metadata.playbackOffset; },
+    get position() {
+        return this.player !== null ? mediaPosition - this.offset : idlePosition;
+    },
+    /** Start of the media, in subtitle time. */
+    get startTime() {
+        return this.player !== null ? this.player.startTime - this.offset : 0;
+    },
+    /** End of the media, in subtitle time. */
+    get endTime() {
+        return this.player !== null ? this.player.endTime - this.offset : 0;
+    },
     get duration() { return duration; },
     get loaded() { return get(loadState) == 'loaded'; },
     get loadState(): Readable<LoadState> { return loadState; },
     get isPlaying() { return this.player?.isPlaying ?? false; },
+
+    /** Convert a subtitle time to the corresponding media time. */
+    toMediaTime(pos: number) {
+        return pos + this.offset;
+    },
 
     player: null as MediaPlayer | null,
     sampler: null as MediaSampler | null,
@@ -137,7 +172,7 @@ export const Playback = {
         if (this.player === null)
             await this.forceSetPosition(pos);
         else
-            await this.player.seek(pos, opt);
+            await this.player.seek(this.toMediaTime(pos), opt);
     },
 
     snapPositionToFrame(pos: number, rounding: 'left' | 'right' | 'round') {
@@ -151,10 +186,10 @@ export const Playback = {
 
     async forceSetPosition(pos: number) {
         if (this.player === null) {
-            position = pos;
+            idlePosition = pos;
             Playback.onPositionChanged.dispatch(pos);
         } else {
-            await this.player.seek(pos);
+            await this.player.seek(this.toMediaTime(pos));
         }
     },
 

@@ -52,6 +52,8 @@ export const ZMetadata = z.object({
     height:        z._default(z.number().check(z.positive()), 1080),
     scalingFactor: z._default(z.number().check(z.positive()), 1),
     framerate:     z._default(z.nullable(z.number().check(z.positive())), null),
+    /** Shifts the media playback time relative to the subtitle timeline, in seconds. */
+    playbackOffset: z._default(z.number(), 0),
     special: z.object({
         untimedText:        z._default(z.string(), ''),
     }),

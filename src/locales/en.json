@@ -762,6 +762,8 @@
     "language": "language",
     "match-video-framerate": "set to match video",
     "match-video-resolution": "set to match video",
+    "playback-offset": "playback offset",
+    "playback-offset-d": "Shift the media time used for playback relative to the subtitle timeline, in seconds. The media time is the subtitle time plus this value, so positive values make the media run ahead of the subtitles. This only affects playback and preview, never cue timestamps.",
     "remove-all-unused": "remove all unused",
     "resolution": "resolution",
     "scaling": "scaling",

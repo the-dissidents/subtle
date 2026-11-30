@@ -761,6 +761,8 @@
     "language": "語言",
     "match-video-framerate": "設為影片幀率",
     "match-video-resolution": "設為影片解析度",
+    "playback-offset": "播放時間偏移",
+    "playback-offset-d": "相對於字幕時間軸平移播放所用的媒體時間，單位為秒。媒體時間等於字幕時間加上此值，因此正值表示媒體比字幕超前。此設定只影響播放和預覽，不會改變字幕條目的時間。",
     "remove-all-unused": "移除所有未使用的樣式",
     "resolution": "解析度",
     "scaling": "縮放",

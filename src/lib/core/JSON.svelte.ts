@@ -26,8 +26,9 @@ import { LintProfile } from "./LintProfile";
  *  - 000710 (minor) metadata has `framerate`
  *  - 000800 (major) styles have `hidden`
  *                   merge `timelineActiveChannel` and focused style
+ *  - 000801 (minor) metadata has `playbackOffset`
  */
-export const SubtitleFormatVersion = '000800';
+export const SubtitleFormatVersion = '000801';
 export const SubtitleCompatibleVersion = '000800';
 
 export type JSONParseMessage = {

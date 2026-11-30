@@ -208,13 +208,15 @@ export class TimelineRenderer {
 		if (TimelineConfig.data.showKeyframes
 		 && this.layout.scale * devicePixelRatio / Playback.sampler.keyframeResolution > 1)
 		{
+			const offset = Playback.offset;
 			for (let x = 0; x < this.layout.width; x += 1) {
-				const left = this.layout.offset + x / this.layout.scale;
-				const right = this.layout.offset + (x+1) / this.layout.scale;
+				const pos = this.layout.offset + x / this.layout.scale;
+				const left = pos + offset;
+				const right = this.layout.offset + (x+1) / this.layout.scale + offset;
 				if (Playback.sampler.keyframeData(left, right)) {
 					ctx.fillStyle = KEYFRAME_COLOR;
 					ctx.fillRect(
-						left * this.layout.scale + this.layout.leftColumnWidth, yscroll,
+						pos * this.layout.scale + this.layout.leftColumnWidth, yscroll,
 						2, this.layout.height);
 				}
 			}

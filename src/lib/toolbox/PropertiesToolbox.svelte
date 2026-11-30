@@ -212,6 +212,13 @@ async function adjustFramerate() {
       </button>
     </ConfigRow>
 
+    <ConfigRow name={$_('ppty.playback-offset')}>
+      <NumberInput bind:value={metadata.playbackOffset}
+        step='any' style='max-width: 12ch'
+        onchange={markMetadataChange}/>
+      <Tooltip text={$_('ppty.playback-offset-d')} />
+    </ConfigRow>
+
     <ConfigRow name={$_('ppty.scaling')}>
       <NumberInput bind:value={metadata.scalingFactor}
         step='any' min={0.01} style='max-width: 12ch'

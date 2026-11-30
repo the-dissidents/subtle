@@ -45,8 +45,8 @@
   const me = {};
 
   Playback.onLoaded.bind(me, () => {
-    playPosStart = Playback.player!.startTime;
-    playPosEnd = Playback.player!.startTime + Playback.duration;
+    playPosStart = Playback.startTime;
+    playPosEnd = Playback.startTime + Playback.duration;
     playPos = Playback.position;
   });
 

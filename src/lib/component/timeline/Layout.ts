@@ -162,14 +162,12 @@ export class TimelineLayout {
   // TODO: cache it
   get maxPosition() {
     return Playback.loaded && Playback.player !== null
-      ? Playback.player.endTime + 20
+      ? Playback.endTime + 20
       : Math.max(0, ...Source.subs.entries.map((x) => x.end)) + 20;
   }
 
   get minPosition() {
-    return Playback.player !== null
-      ? Playback.player.startTime
-      : 0;
+    return Playback.startTime;
   }
 
   get positionSpan() {
@@ -326,8 +324,9 @@ export class TimelineLayout {
     if (!Playback.sampler) return;
     const s = Playback.sampler;
 
-    const left = this.offset;
-    const right = this.offset + this.width / this.scale;
+    // The sampler works in media time, while the timeline is in subtitle time.
+    const left = this.offset + Playback.offset;
+    const right = this.offset + this.width / this.scale + Playback.offset;
     if (s.isSampling) {
       if (s.sampleProgress + PRELOAD_MARGIN < left) {
         void Debug.trace('cancelling', s.sampleProgress);
