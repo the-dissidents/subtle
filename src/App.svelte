@@ -240,7 +240,10 @@ observer.observe({ type: 'paint', buffered: true });
     const time = performance.now();
     const version = await MAPI.getWebviewVersion();
     void getVersion().then((x) => Debug.info(`------ SUBTLE ${x} on ${Basic.architecture} ${Basic.platform} ${Basic.osVersion} webview=${version} | load time: ${time}`));
+
+    Editing.init();
     await Source.init();
+
     for (const file of await MAPI.takePendingFiles())
       await openFileFromOS(file);
   }}

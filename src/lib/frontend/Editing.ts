@@ -242,8 +242,8 @@ export const Editing = {
     get activeChannel() {
         const channel = Source.subs.view.activeChannel;
         if (channel && !Source.subs.styles.includes(channel))
-            Source.subs.view.activeChannel = null;
-        return Source.subs.view.activeChannel;
+            return null;
+        return channel;
     },
 
     get activeOrFirstChannel() {
@@ -256,6 +256,16 @@ export const Editing = {
 
         Source.subs.view.activeChannel = s;
         Source.onSubtitleViewChanged.dispatch();
+    },
+
+    init() {
+        const me = {};
+        Source.onSubtitlesChanged.bind(me, () => {
+            // Drops state that refers to objects which no longer exist in the current document
+            const channel = Source.subs.view.activeChannel;
+            if (channel && !Source.subs.styles.includes(channel))
+                this.setActiveChannel(null);
+        });
     },
 
     startEditingFocusedEntry() {
