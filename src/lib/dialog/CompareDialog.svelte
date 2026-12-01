@@ -62,8 +62,9 @@ onMount(async () => {
   const path = await Interface.askOpenFile();
   if (!path) return close();
 
-  const subs = await Interface.parseSubtitleSourceInteractive(path, true);
-  if (!subs) return close();
+  const parsed = await Interface.parseSubtitleSourceInteractive(path, true);
+  if (!parsed?.subs) return close();
+  const subs = parsed.subs;
 
   const styleB = await chooseStyle(subs, $_('comparedialog.choose-style-new'));
   if (!styleB) return;

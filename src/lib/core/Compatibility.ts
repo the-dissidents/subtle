@@ -26,3 +26,44 @@ export const CompatibilityEncodingId = z.pipe(
 );
 
 export type CompatibilityEncodingId = keyof typeof COMPATIBILITY_ENCODINGS;
+
+/** Strips separators and case so that encoding labels can be compared. */
+function normalizeEncodingLabel(label: string) {
+    return label.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Labels that refer to one of the compatibility encodings, but are not spelled
+ * like its key. Charset detection (`chardet`) and encoding_rs both report
+ * several encodings under multiple names.
+ */
+const COMPATIBILITY_ENCODING_ALIASES: Record<string, CompatibilityEncodingId> = {
+    'big5hkscs': 'big5',
+    'cp950': 'big5',
+    'cp932': 'shift_jis',
+    'sjis': 'shift_jis',
+    'windows31j': 'shift_jis',
+    'cp949': 'euc-kr',
+    'ksc56011987': 'euc-kr',
+    'windows949': 'euc-kr',
+    'cp1251': 'windows-1251',
+    'cp1252': 'windows-1252',
+    'iso88591': 'windows-1252',
+    'latin1': 'windows-1252',
+    'koi8': 'koi8-r',
+};
+
+const compatibilityEncodingsByLabel = new Map<string, CompatibilityEncodingId>();
+
+for (const id of Object.keys(COMPATIBILITY_ENCODINGS) as CompatibilityEncodingId[])
+    compatibilityEncodingsByLabel.set(normalizeEncodingLabel(id), id);
+for (const [label, id] of Object.entries(COMPATIBILITY_ENCODING_ALIASES))
+    compatibilityEncodingsByLabel.set(label, id);
+
+/**
+ * Maps an encoding label (e.g. the one reported by charset detection) to the
+ * compatibility encoding it refers to, or `null` if it is not one we can target.
+ */
+export function compatibilityEncodingOf(label: string): CompatibilityEncodingId | null {
+    return compatibilityEncodingsByLabel.get(normalizeEncodingLabel(label)) ?? null;
+}

@@ -442,6 +442,8 @@
   "encodingdialog": {
     "conclusion": "Choose an encoding, check the preview for correctness, then click 'ok' to convert the file to UTF-8 for use in modern applications.",
     "confidence": "Confidence",
+    "enable-compatibility": "Also enable {encoding} compatibility mode",
+    "enable-compatibility-d": "While editing, characters that {encoding} cannot represent will be flagged; exporting keeps the document within that encoding.",
     "encoding": "Encoding",
     "header": "The file you're opening seems to be using an unusual encoding format.",
     "info": "These formats can cause problems on today's devices. In order to open the file, we can try to convert it to the modern encoding. The estimation of formats is usually very accurate, unless the file is simply invalid; but when in doubt, consult an expert.",
@@ -643,6 +645,7 @@
     "audio-stream-current": "(current)",
     "bug": "Report bugs",
     "close-video": "close",
+    "compatibility-mode": "Compatibility mode",
     "configuration": "configuration",
     "export": "export",
     "export-ass": "export ASS",

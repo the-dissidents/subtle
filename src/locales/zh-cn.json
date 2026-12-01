@@ -442,6 +442,8 @@
   "encodingdialog": {
     "conclusion": "选择一个编码，检查预览，确认正确后单击“确定”将文件转换为UTF-8。",
     "confidence": "置信度",
+    "enable-compatibility": "同时启用 {encoding} 兼容模式",
+    "enable-compatibility-d": "编辑时会标出 {encoding} 无法表示的字符；导出时将保持该编码。",
     "encoding": "编码",
     "header": "您打开的文件似乎使用了不寻常的编码格式",
     "info": "这些过时或罕见的编码在现代设备上可能会导致问题。为了打开这个文件，我们可以尝试将它转换为现代格式（通常很准确，除非文件完全无效）。如有疑问请咨询专家。",

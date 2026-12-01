@@ -442,6 +442,8 @@
   "encodingdialog": {
     "conclusion": "選擇一個編碼，檢查預覽，確認正確後點擊「確定」將檔案轉換為 UTF-8。",
     "confidence": "置信度",
+    "enable-compatibility": "同時啟用 {encoding} 相容模式",
+    "enable-compatibility-d": "編輯時會標出 {encoding} 無法表示的字元；匯出時將維持該編碼。",
     "encoding": "編碼",
     "header": "您開啟的檔案似乎使用了不尋常的編碼格式",
     "info": "這些過時或罕見的編碼在現代裝置上可能會導致問題。為了開啟這個檔案，我們可以嘗試將它轉換為現代格式（通常很準確，除非檔案完全無效）。如有疑問請諮詢專家。",
@@ -642,6 +644,7 @@
     "audio-stream-current": "（目前音訊）",
     "bug": "回報問題",
     "close-video": "關閉",
+    "compatibility-mode": "相容模式",
     "configuration": "設定",
     "export": "匯出",
     "export-ass": "匯出 ASS",
