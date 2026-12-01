@@ -301,7 +301,7 @@ export const JSONSubtitles = {
                 view: serializeView(subs),
                 entries: (options.useEntries ?? subs.entries)
                     .map((x) => serializeEntry(x)),
-            } satisfies z.infer<typeof ZDocument>) // , undefined, 2)
+            } satisfies z.input<typeof ZDocument>) // , undefined, 2)
         }
         return obj;
     }
