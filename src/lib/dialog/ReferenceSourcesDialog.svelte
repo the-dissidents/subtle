@@ -391,24 +391,7 @@ async function importJSON() {
 </DialogBase>
 
 <style lang='scss'>
-@media (prefers-color-scheme: light) {
-  .r {
-    background-color: var(--uchu-gray-2);
-    & :global(.lucide.type) {
-      color: var(--uchu-blue-5);
-    }
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .r {
-    background-color: var(--uchu-yin-7);
-    & :global(.lucide.type) {
-      color: var(--uchu-blue-3);
-    }
-  }
-}
-
+@use "../../util.scss" as *;
 .settings {
   width: 30em;
   margin-left: 10px;
@@ -417,7 +400,7 @@ async function importJSON() {
   overflow-y: auto;
 }
 .invalid {
-  background-color: var(--uchu-red-2);
+  @include error-background;
 }
 .grid {
   display: grid;
@@ -429,7 +412,7 @@ label {
 }
 select[multiple] {
   margin-top: 5px;
-  font-size: var(--input-font-size);
+  font-size: v(input-font-size);
 }
 .target {
   padding-left: 3em;
@@ -438,14 +421,15 @@ select[multiple] {
   /* outline: none; */
   cursor: text;
   &:empty::before {
-    content: var(--placeholder);
-    color: gray;
+    content: v(placeholder);
+    @include muted;
     word-break: normal;
-    font-family: var(--fontFamily);
+    font-family: v(fontFamily);
     font-style: italic;
   }
 }
 .r {
+  @include colors(background-color, v(uchu-gray-2), v(uchu-yin-7));
   font-size: 90%;
   vertical-align: text-bottom;
   padding: 3px 3px 3px 5px;
@@ -456,6 +440,7 @@ select[multiple] {
     width: auto;
   }
   & :global(.lucide.type) {
+    @include info-text;
     display: inline-block;
     vertical-align: text-bottom;
     height: 1.2em;
@@ -464,7 +449,7 @@ select[multiple] {
   }
   & .text {
     word-break: break-all;
-    font-family: var(--monospaceFontFamily);
+    font-family: v(monospaceFontFamily);
   }
   & select {
     display: inline-block;
@@ -487,12 +472,12 @@ select[multiple] {
     margin-top: 2px;
   }
   & span {
-    font-family: var(--monospaceFontFamily);
+    font-family: v(monospaceFontFamily);
     font-size: 85%;
     padding: 0 5px;
   }
   & input {
-    font-family: var(--monospaceFontFamily);
+    font-family: v(monospaceFontFamily);
   }
 }
 </style>

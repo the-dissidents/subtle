@@ -394,8 +394,10 @@ Source.onSubtitlesChanged.bind(me, (t) => {
 </Collapsible>
 
 <style lang='scss'>
+@use "../util.scss" as *;
+
 .duplicate {
-  background-color: lightcoral;
+  @include error-background;
 }
 
 .toolbar {
@@ -416,7 +418,7 @@ Source.onSubtitlesChanged.bind(me, (t) => {
 }
 
 .usage {
-  color: gray
+  @include muted;
 }
 
 .hlayout {

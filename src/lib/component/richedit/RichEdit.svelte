@@ -221,6 +221,7 @@
 </Popup>
 
 <style lang='scss'>
+@use "../../../util.scss" as *;
   div.editor {
     width: 100%;
     min-height: 1lh;
@@ -229,13 +230,14 @@
     cursor: text;
 
     :global(.virtual-selection) {
-      background-color: gainsboro;
+      @include colors(background-color, v(uchu-yin-2), v(uchu-yin-6));
       height: 1lh;
     }
 
     :global(.lint) {
-      text-decoration: red underline;
-      background-color: pink;
+      text-decoration: underline;
+      @include colors(text-decoration-color, v(uchu-red-6), v(uchu-red-3));
+      @include colors(background-color, v(uchu-red-1), v(uchu-red-9));
     }
   }
 
@@ -243,10 +245,8 @@
     display: inline-block;
 
     code {
+      @include code;
       white-space: pre-wrap;
-      background-color: #eee;
-      border-radius: 3px;
-      padding: 0 3px;
     }
     :global(.lucide) {
       display: inline;

@@ -46,24 +46,26 @@ function codepoint(ch: string) {
 {/if}
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   .picker select {
     max-width: 100%;
   }
   .hint {
     font-size: 90%;
-    color: gray;
+    @include muted;
     margin: 2px 0 5px;
   }
   .unsupported {
     font-size: 90%;
     margin: 5px 0 2px;
     .message {
-      color: var(--uchu-red-4);
+      @include error-text;
     }
   }
   .char {
-    border: 1px solid gray;
-    border-radius: 3px;
+    border: 1px solid;
+    @include colorvars(border-color, box-border);
+    border-radius: v(border-radius-large);
     padding: 0 3px;
     min-width: 1em;
     text-align: center;

@@ -333,12 +333,13 @@
 </Popup>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   hr {
     margin-left: 5px;
     border-top: none;
     border-left: none;
     border-right: none;
-    border-bottom: 1px dashed gray;
+    @include separator(border-bottom, dashed);
   }
 
   span.warning {
@@ -347,43 +348,41 @@
     -moz-user-select: none; -ms-user-select: none;
   }
 
-  span.back {
+  span.back, span.coloring {
     display: inline-block;
     position: absolute;
-    top: 5px; left: 0; right: 0; bottom: 5px;
+    left: 0; right: 0;
     z-index: -1;
-    background-color: whitesmoke;
-    border-radius: 3px;
     padding: 0;
     margin: 0;
-    box-shadow: 0 1px 3px rgba(128, 128, 128, 0.378);
   }
 
-  .alpha {
-    background-image:
-      linear-gradient(45deg, #ccc 25%, transparent 25%),
-      linear-gradient(-45deg, #ccc 25%, transparent 25%),
-      linear-gradient(45deg, transparent 75%, #ccc 75%),
-      linear-gradient(-45deg, transparent 75%, #ccc 75%);
-    background-size: 4px 4px;
-    background-position: 0 0, 0 2px, 2px -2px, -2px 0px;
+  span.back {
+    top: 5px; bottom: 5px;
+    @include colorvars(background-color, header-back);
+    border-radius: v(border-radius-large);
+    @include colors(box-shadow, 0 1px 3px v(shadow-light), 0 1px 3px v(shadow-dark));
+  }
 
+  .alpha, .preview-btn {
     &::before {
       content: '';
       position: absolute;
       top: 0; left: 0;
       width: 100%; height: 100%;
-      background: var(--grad);
+    }
+  }
+
+  .alpha {
+    @include checkerboard(4px);
+
+    &::before {
+      background: v(grad);
     }
   }
 
   span.coloring {
-    display: inline-block;
-    position: absolute;
-    top: 3px; left: 0; right: 0; bottom: 3px;
-    z-index: -1;
-    padding: 0;
-    margin: 0;
+    top: 3px; bottom: 3px;
   }
 
   .slider-container {
@@ -399,7 +398,7 @@
     & input {
       width: 10ch;
       box-sizing: border-box;
-      font-family: var(--monospaceFontFamily);
+      font-family: v(monospaceFontFamily);
     }
   }
 
@@ -409,23 +408,13 @@
     position: relative;
     overflow: hidden;
 
-    background-image:
-      linear-gradient(45deg, #ccc 25%, transparent 25%),
-      linear-gradient(-45deg, #ccc 25%, transparent 25%),
-      linear-gradient(45deg, transparent 75%, #ccc 75%),
-      linear-gradient(-45deg, transparent 75%, #ccc 75%);
-    background-size: 20px 20px;
-    background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+    @include checkerboard;
 
     &::before {
-      content: '';
-      position: absolute;
-      top: 0; left: 0;
-      width: 100%; height: 100%;
       background: linear-gradient(
         to right,
-        var(--color) 50%,
-        var(--trspColor) 50%
+        v(color) 50%,
+        v(trspColor) 50%
       );
     }
   }
@@ -444,10 +433,10 @@
       height: 14px;
       /* margin-top: -10px; */
       width: 2px;
-      border-radius: 2px;
-      background: white;
+      border-radius: v(border-radius-small);
+      background: v(uchu-yang);
       cursor: pointer;
-      box-shadow: 0 1px 3px rgba(128, 128, 128, 0.378);
+      @include colors(box-shadow, 0 1px 3px v(shadow-light), 0 1px 3px v(shadow-dark));
     }
 
     &::-webkit-slider-thumb:hover {

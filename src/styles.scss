@@ -1,5 +1,6 @@
 @use "../node_modules/@the_dissidents/svelte-ui/dist/main";
 @use "../node_modules/@the_dissidents/svelte-ui/dist/uchu";
+@use "./util.scss" as *;
 
 @include main.configure(
   $ui-font-family:   var(--fontFamily),
@@ -78,14 +79,14 @@
 /* patching ui-svelte */
 
 h5 {
-  font-size: var(--input-font-size);
+  font-size: v(input-font-size);
 }
 
 /* RESET */
 
 :root {
-  font-family: var(--fontFamily);
-  font-size: var(--fontSize);
+  font-family: v(fontFamily);
+  font-size: v(fontSize);
   line-height: 1.5em;
   font-weight: 400;
 
@@ -149,37 +150,23 @@ table.config td:first-child {
 
 /* DATA TABLE */
 
-@media (prefers-color-scheme: light) {
-  table.data th {
-    background-color: var(--uchu-yin-1);
-    color: var(--uchu-yin-6);
-  }
-  table.data .focused {
-    background-color: var(--uchu-gray-1);
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  table.data th {
-    background-color: var(--uchu-yin-7);
-    color: var(--uchu-gray-1);
-  }
-  table.data .focused {
-    background-color: var(--uchu-yin-6);
-  }
-}
-
 table.data th {
+  @include colors(background-color, v(uchu-yin-1), v(uchu-yin-7));
+  @include colors(color, v(uchu-yin-6), v(uchu-gray-1));
   border-collapse: collapse;
   border-spacing: 0;
   text-transform: uppercase;
   font-size: 85%;
 }
 
-table.data th, table.data  td {
+table.data th, table.data td {
   border: none;
   margin: 0;
   padding: 0 5px;
+}
+
+table.data .focused {
+  @include colors(background-color, v(uchu-gray-1), v(uchu-yin-6));
 }
 
 table.data .right {
@@ -192,7 +179,7 @@ table.data .right {
   border-radius: 4px;
   transition: box-shadow 0.1s cubic-bezier(0.4, 0, 0.2, 1);
   &.focused {
-    box-shadow: 0 5px 10px gray;
+    @include colors(box-shadow, 0 5px 10px v(shadow-light), 0 5px 10px v(shadow-dark));
   }
 }
 

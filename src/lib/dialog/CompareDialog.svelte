@@ -300,17 +300,18 @@ async function exportReport() {
 
 </DialogBase>
 
-<style>
+<style lang='scss'>
+@use "../../util.scss" as *;
   .diff {
-    color: red;
+    @include error-text;
   }
 
   .added {
-    color: green;
+    @include success-text;
   }
 
   .changed {
-    color: blue;
+    @include info-text;
   }
 
   button.right {

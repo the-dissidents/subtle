@@ -113,18 +113,7 @@
 </div>
 
 <style lang='scss'>
-@media (prefers-color-scheme: light) {
-  canvas {
-    background-color: gray;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  canvas {
-    background-color: black;
-  }
-}
-
+@use "../../../util.scss" as *;
 .area {
   overflow: hidden;
 }
@@ -140,6 +129,8 @@
 canvas {
   display: block; /* to get rid of extra spacing at the bottom */
   box-sizing: border-box;
+  /* Letterbox around the video. */
+  @include colors(background-color, v(uchu-yin-6), v(uchu-yin));
 }
 
 .hlayout {

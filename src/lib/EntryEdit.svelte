@@ -334,6 +334,7 @@ function applyEditForm() {
 </div>
 
 <style lang='scss'>
+@use "../util.scss" as *;
 .outer {
   width: 100%;
   height: 100%;
@@ -346,13 +347,9 @@ fieldset {
 .channels {
   overflow-x: hidden;
   overflow-y: scroll;
-  /* box-shadow: gray 0px 0px 3px inset; */
-  border: solid var(--uchu-gray-2) 1px;
+  border: 1px solid;
+  @include colorvars(border-color, box-border);
   margin-left: 3px;
-
-  @media (prefers-color-scheme: dark) {
-    border-color: var(--uchu-yin-7);
-  }
 }
 
 :global(.ProseMirror.ProseMirror) {
@@ -360,36 +357,25 @@ fieldset {
   resize: none;
   overflow: visible;
   box-sizing: border-box;
-  font-family: var(--editorFontFamily);
-  font-size: var(--editorFontSize);
+  font-family: v(editorFontFamily);
+  font-size: v(editorFontSize);
   min-height: 2lh;
 }
 
 td {
   padding: 3px;
-  border-radius: 3px;
+  border-radius: v(border-radius-large);
 }
 
 .hint {
-  color: var(--disabled-text-light);
+  @include colorvars(color, disabled-text);
   justify-content: center;
   align-items: center;
   font-weight: bold;
 }
 
-@media (prefers-color-scheme: light) {
-  .selected {
-    background-color: var(--uchu-pink-2);
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .selected {
-    background-color: #247;
-  }
-  .hint {
-    color: var(--disabled-text-dark);
-  }
+.selected {
+  @include colors(background-color, v(uchu-pink-2), v(uchu-blue-8));
 }
 </style>
 

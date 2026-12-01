@@ -195,27 +195,17 @@ function updateSnapOverride(ev: KeyboardEvent) {
 </div>
 
 <style lang='scss'>
-@media (prefers-color-scheme: light) {
-  canvas.timeline {
-    background-color: var(--uchu-gray-1);
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  canvas.timeline {
-    background-color: black;
-  }
-}
-
-h5 {
-  padding-top: 0;
-}
-
-.timeline {
+@use "../../../util.scss" as *;
+canvas.timeline {
+  @include colors(background-color, v(uchu-gray-1), v(uchu-yin));
   display: block;
   user-select: none; -webkit-user-select: none;
   -moz-user-select: none; -ms-user-select: none;
   -webkit-user-drag: none;
+}
+
+h5 {
+  padding-top: 0;
 }
 
 .button-container {
@@ -226,14 +216,15 @@ h5 {
   height: 100%;
   overflow: hidden;
   pointer-events: none;
-}
-.button-container button {
-  position: absolute;
-  top: 0;
-  right: 0;
-  margin-right: 0;
-  margin-top: 2px;
-  pointer-events: auto;
+
+  button {
+    position: absolute;
+    top: 0;
+    right: 0;
+    margin-right: 0;
+    margin-top: 2px;
+    pointer-events: auto;
+  }
 }
 
 .toolbox {
@@ -250,7 +241,6 @@ h5 {
   height: 100%;
   border-radius: 4px;
   overflow: hidden;
-  /* background-color: gray; */
 }
 
 .overlay-container {

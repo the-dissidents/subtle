@@ -133,6 +133,7 @@ async function makePreview() {
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   h4 {
     font-size: 100%;
     font-weight: bold;
@@ -149,7 +150,7 @@ async function makePreview() {
     font-weight: bold;
   }
   .unimportant {
-    color: gray;
+    @include muted;
   }
   .right {
     text-align: right;
@@ -162,7 +163,7 @@ async function makePreview() {
     margin-top: 0.75em;
   }
   .note {
-    color: gray;
+    @include muted;
     font-size: 90%;
     margin: 0.25em 0 0;
   }

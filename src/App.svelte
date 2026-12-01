@@ -522,66 +522,129 @@ observer.observe({ type: 'paint', buffered: true });
 {/if}
 
 <style lang='scss'>
-@media (prefers-color-scheme: light) {
-  footer {
-    background-color: var(--uchu-yin-2);
-  }
-  ul.menu {
-    background-color: var(--uchu-yin-4);
+@use "./util.scss" as *;
 
-    button {
-      background-color: transparent;
-      color: white;
-      &[disabled] {
-        color: gainsboro;
-      }
-      &:not([disabled]):hover {
-        background-color: var(--uchu-yin-3) !important;
-      }
+/* The menu and the status bar are deliberately dark in both color schemes. */
+ul.menu {
+  @include colors(background-color, v(uchu-yin-4), v(uchu-yin-7));
+  display: flex;
+  align-items: center;
+  flex: none;
+  list-style-type: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  cursor: default;
+  user-select: none; -webkit-user-select: none;
+  -moz-user-select: none; -ms-user-select: none;
+
+  li {
+    display: flex;
+    flex-direction: row;
+    float: left;
+    flex: none;
+
+    .active {
+      @include colors(background-color, v(uchu-yin-6), v(uchu-yin-9));
     }
-    .label {
-      color: rgb(226, 223, 223);
-      background-color: transparent;
-    }
-    .separator {
-      background-color: rgb(193, 193, 193);
+
+    &.compat span {
+      margin-left: 5px;
+      font-size: 90%;
     }
   }
-  .twinkling.error {
-    --twinkle-color: var(--uchu-red-3);
+
+  button {
+    display: flex;
+    min-width: max-content;
+    margin: 0;
+    padding: 10px 15px 10px;
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+    box-shadow: none;
+    font-size: 1rem;
+    text-align: center;
+    text-decoration: none;
+    color: v(uchu-yang);
+
+    &[disabled] {
+      @include colors(color, v(uchu-gray-3), v(uchu-yin-4));
+    }
+
+    &:not([disabled]):hover {
+      @include colors(background-color, v(uchu-yin-3), v(uchu-yin-6));
+    }
   }
-  .twinkling.info {
-    --twinkle-color: var(--uchu-blue-3);
+
+  .label {
+    display: block;
+    flex-grow: 1;
+    height: 100%;
+    margin: 0;
+    padding: 0 10px;
+    border: none;
+    background-color: transparent;
+    color: v(uchu-gray-2);
+    text-align: start;
+    text-decoration: none;
+  }
+
+  .separator {
+    display: block;
+    width: 1px;
+    min-height: 30px;
+    margin: 0 10px;
+    background-color: v(uchu-gray-6);
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  footer, ul.menu {
-    background-color: var(--uchu-yin-7);
-  }
-  ul.menu button {
-    color: white;
-    background-color: transparent;
-    &:not([disabled]):hover {
-      background-color: var(--uchu-yin-6) !important;
+footer {
+  @include colors(background-color, v(uchu-yin-2), v(uchu-yin-7));
+  display: flex;
+  flex-direction: row;
+  margin: 5px 0 0 0;
+  padding: 5px 0;
+  border-radius: 4px;
+  text-align: left;
+
+  div {
+    padding: 0 7px;
+    font-size: 95%;
+    line-height: normal;
+    white-space: nowrap;
+
+    &.border {
+      @include colors(border-left, 1px solid v(uchu-gray-4), 1px solid v(uchu-yin-5));
     }
-    &[disabled] {
-      color: var(--uchu-yin-4);
+
+    &.message {
+      flex-grow: 1;
+      font-size: 100%;
+      overflow-x: scroll;
     }
   }
-  ul.menu .label {
-    color: rgb(226, 223, 223);
-    background-color: transparent;
+
+  span.label {
+    opacity: 0.7;
   }
-  ul.menu .separator {
-    background-color: rgb(193, 193, 193);
-  }
-  .twinkling.error {
-    --twinkle-color: var(--uchu-red-3);
-  }
-  .twinkling.info {
-    --twinkle-color: var(--uchu-blue-3);
-  }
+}
+
+header {
+  margin: 0 0 5px 0;
+}
+
+.twinkling {
+  animation: twinkle-effect 0.3s ease-in-out 1;
+}
+
+.twinkling.error {
+  --twinkle-color: var(--uchu-red-3);
+}
+
+.twinkling.info {
+  --twinkle-color: var(--uchu-blue-3);
 }
 
 @keyframes twinkle-effect {
@@ -589,15 +652,11 @@ observer.observe({ type: 'paint', buffered: true });
     box-shadow: 0 0 0px 0px rgba(0, 0, 0, 0.0);
   }
   50% {
-    box-shadow: 0 0 2px 2px var(--twinkle-color);
+    box-shadow: 0 0 2px 2px v(twinkle-color);
   }
   100% {
     box-shadow: 0 0 0px 0px rgba(0, 0, 0, 0.0);
   }
-}
-
-.twinkling {
-  animation: twinkle-effect 0.3s ease-in-out 1;
 }
 
 .container {
@@ -614,103 +673,5 @@ observer.observe({ type: 'paint', buffered: true });
 .fixminheight {
   min-height: 0;
   min-width: 0;
-}
-
-ul.menu {
-  border-radius: 4px;
-  flex: none;
-  list-style-type: none;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  cursor: default;
-  user-select: none; -webkit-user-select: none;
-  -moz-user-select: none; -ms-user-select: none;
-
-  li {
-    display: flex;
-    flex-direction: row;
-
-    .active {
-      background-color: gray;
-    }
-
-    &.compat span {
-      margin-left: 5px;
-      font-size: 90%;
-    }
-  }
-}
-
-header {
-  margin: 0 0 5px 0;
-}
-
-footer {
-  display: flex;
-  flex-direction: row;
-  border-radius: 4px;
-
-  text-align: left;
-  padding: 5px 0;
-  margin: 5px 0 0 0;
-
-  div {
-    padding: 0 7px;
-    font-size: 95%;
-    line-height: normal;
-    white-space: nowrap;
-
-    &.border {
-      border-left: 1px solid gray;
-    }
-
-    &.message {
-      flex-grow: 1;
-      font-size: 100%;
-      overflow-x: scroll;
-    }
-  }
-
-  span.label {
-    opacity: 0.7;
-  }
-}
-
-ul.menu li {
-  float: left;
-  flex: none;
-}
-
-ul.menu button {
-  font-size: 1rem;
-  display: flex;
-  min-width: max-content;
-  border: none;
-  margin: 0;
-  border-radius: 0;
-  text-align: center;
-  padding: 10px 15px 10px;
-  text-decoration: none;
-  box-shadow: none;
-}
-
-ul.menu .label {
-  display: block;
-  border: none;
-  text-align: start;
-  flex-grow: 1;
-  height: 100%;
-  text-decoration: none;
-  padding: 0 10px 0 10px;
-}
-
-ul.menu .separator {
-  width: 1px;
-  min-height: 30px;
-  display: block;
-  margin: 0 10px;
 }
 </style>

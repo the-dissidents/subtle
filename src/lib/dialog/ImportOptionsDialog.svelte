@@ -166,7 +166,8 @@ let overrideMetadata = $state(false);
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
 .duplicate:not([disabled]) {
-  background-color: lightcoral;
+  @include error-background;
 }
 </style>

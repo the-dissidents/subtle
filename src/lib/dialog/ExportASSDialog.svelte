@@ -331,6 +331,7 @@ async function handleSubsetButton(setting: FontSetting) {
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   .stylename {
     min-width: 100px;
   }
@@ -364,7 +365,7 @@ async function handleSubsetButton(setting: FontSetting) {
         font-weight: normal;
         padding: 0 0.2em 0 0.2em;
         font-size: 90%;
-        color: gray;
+        @include muted;
         line-height: 1.5;
         text-align: justify;
       }
@@ -382,16 +383,16 @@ async function handleSubsetButton(setting: FontSetting) {
 
     :global(.lucide) {
       display: inline;
-      color: var(--uchu-orange-6);
+      @include warning-text;
       vertical-align: text-bottom;
       max-height: 1.2em;
       stroke-width: 1.5px;
     }
     :global(.error .lucide) {
-      color: red;
+      @include error-text;
     }
     :global(.ok .lucide) {
-      color: green;
+      @include success-text;
     }
   }
 </style>
