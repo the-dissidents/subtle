@@ -9,6 +9,7 @@ import { SvelteSet } from "svelte/reactivity";
 import * as z from "zod/v4-mini";
 import { ZRichText } from "./RichText";
 import { LintProfile } from "./LintProfile";
+import { CompatibilityEncodingId } from "./Compatibility";
 
 /**
  * Version details:
@@ -27,8 +28,9 @@ import { LintProfile } from "./LintProfile";
  *  - 000800 (major) styles have `hidden`
  *                   merge `timelineActiveChannel` and focused style
  *  - 000801 (minor) metadata has `playbackOffset`
+ *  - 000802 (minor) metadata has `compatibility`
  */
-export const SubtitleFormatVersion = '000801';
+export const SubtitleFormatVersion = '000802';
 export const SubtitleCompatibleVersion = '000800';
 
 export type JSONParseMessage = {
@@ -108,6 +110,7 @@ function serializeEntry(entry: SubtitleEntry): z.infer<typeof ZEntry> {
 
 const ZDocument = z.object({
     version: z.string(),
+    compatibilityMode: z._default(z.nullable(CompatibilityEncodingId), null),
     metadata: ZMetadata,
     view: ZView,
     styles: z.array(ZStyleBase),
@@ -143,6 +146,7 @@ export class JSONParser implements SubtitleParser {
         }
 
         this.#subs.metadata = this.#obj.metadata;
+        this.#subs.compatibilityMode = this.#obj.compatibilityMode;
         this.#parseStyles();
         this.#parseView();
 
@@ -291,12 +295,13 @@ export const JSONSubtitles = {
             },
             toString: () => JSON.stringify({
                 version: SubtitleFormatVersion,
+                compatibilityMode: subs.compatibilityMode,
                 metadata: subs.metadata,
                 styles: subs.styles.map((x) => SubtitleStyle.serialize(x)),
                 view: serializeView(subs),
                 entries: (options.useEntries ?? subs.entries)
                     .map((x) => serializeEntry(x)),
-            }) // , undefined, 2)
+            } satisfies z.infer<typeof ZDocument>) // , undefined, 2)
         }
         return obj;
     }

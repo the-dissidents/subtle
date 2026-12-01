@@ -113,7 +113,7 @@ async function exportReport() {
   // Debug.warn('2');
 
   // return await Source.exportTo((await documentDir()) + '/report.html', constructHTMLReport(data));
-  return await Source.exportTo(path, constructHTMLReport(data, { dontCompareTimes }));
+  return await Source.exportTo(path, constructHTMLReport(data, { dontCompareTimes }), false);
 }
 </script>
 

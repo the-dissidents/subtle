@@ -29,6 +29,20 @@ export type LintProfile = z.infer<typeof LintProfile>;
 
 export const lintProfileEquals = zx.deepEqual(LintProfile);
 
+export type LintChecker = {
+    check(text: string): Diagnostic[];
+};
+
+/** Combines the per-style lint profile with document-wide checks such as compatibility mode. */
+export class CompoundLinter implements LintChecker {
+    constructor(private readonly checkers: (LintChecker | undefined)[]) {}
+
+    check(text: string) {
+        const diags = this.checkers.flatMap((x) => x?.check(text) ?? []);
+        return diags.sort((a, b) => a.start - b.start);
+    }
+}
+
 export class CompiledLintProfile {
     #bracket: BracketLinter;
     #regex: RegexLinter;

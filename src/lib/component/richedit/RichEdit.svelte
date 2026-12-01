@@ -15,7 +15,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import type { SvelteHTMLElements } from 'svelte/elements';
   import { Linter, LinterKey } from "./Lint";
-  import type { CompiledLintProfile } from "../../core/LintProfile";
+  import type { LintChecker } from "../../core/LintProfile";
   import { RestartableTask } from "../../details/RestartableTask";
   import { Popup } from "@the_dissidents/svelte-ui";
   import type { Diagnostic } from "../../linter/Common";
@@ -26,7 +26,7 @@
 
   interface Props extends DIV {
     text: RichText,
-    linter?: CompiledLintProfile,
+    linter?: LintChecker,
     deinit?: (x: RichText) => void,
     onBlur?: (x: RichText) => void,
     onFocus?: (x: RichText) => void,
@@ -103,7 +103,7 @@
   const italic = toggleMark(RichTextSchema.marks.italic);
   const underline = toggleMark(RichTextSchema.marks.underline);
 
-  const lintTask = new RestartableTask(async ([linter]: [CompiledLintProfile]) => {
+  const lintTask = new RestartableTask(async ([linter]: [LintChecker]) => {
     if (!view) return;
     const diagnostics = linter.check(RichText.toString(text));
     await Basic.wait(0); // prevent nested transaction

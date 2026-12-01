@@ -148,6 +148,7 @@
     "change-style": "更改样式",
     "combine-by-matching-time": "合并时间相近的条目",
     "combine-dtw": "智能合并",
+    "compatibility": "编辑兼容模式",
     "custom-alignment": "编辑对齐方式",
     "delete-channel": "删除频道",
     "delete-style": "删除样式",
@@ -276,6 +277,9 @@
     "overall": "整体",
     "time-modification-index": "时间轴改动占比",
     "title": "对比报告"
+  },
+  "compatlint": {
+    "unsupported-character": "“{char}”（U+{code}）无法用 {encoding} 表示"
   },
   "config": {
     "arrow-navigation-type": "上下方向键选择设置",
@@ -640,6 +644,7 @@
     "audio-stream-current": "（当前音频）",
     "bug": "报告问题",
     "close-video": "关闭",
+    "compatibility-mode": "兼容模式",
     "configuration": "配置",
     "export": "导出",
     "export-ass": "导出ASS",
@@ -708,6 +713,7 @@
     "errorbanner-more": "如何报告问题？",
     "errorbanner-open": "开发者工具",
     "experimental": "实验性功能，某些部分可能无法正常工作",
+    "export-failed-unsupported-characters": "无法以 {encoding} 导出：有 {n} 个字符无法表示",
     "exported-to-file": "已导出：{file}",
     "extracting-subtitle-track": "正在提取字幕",
     "failed-to-clean-autosave": "清理自动保存文件时出错",

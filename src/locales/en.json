@@ -148,6 +148,7 @@
     "change-style": "change style",
     "combine-by-matching-time": "combine by matching time",
     "combine-dtw": "smart combine",
+    "compatibility": "edit compatibility mode",
     "custom-alignment": "edit custom alignment",
     "delete-channel": "delete channel",
     "delete-style": "delete style",
@@ -276,6 +277,9 @@
     "overall": "overall",
     "time-modification-index": "time modification index",
     "title": "Compare report"
+  },
+  "compatlint": {
+    "unsupported-character": "“{char}” (U+{code}) cannot be represented in {encoding}"
   },
   "config": {
     "arrow-navigation-type": "arrow navigation preference",
@@ -707,6 +711,7 @@
     "errorbanner-more": "How do I report?",
     "errorbanner-open": "Open devtools",
     "experimental": "This is an experimental feature. Some things may not work.",
+    "export-failed-unsupported-characters": "cannot export in {encoding}: {n} character(s) are not supported",
     "exported-to-file": "exported to {file}",
     "extracting-subtitle-track": "extracting subtitles",
     "failed-to-clean-autosave": "Failed to clean autosave files",

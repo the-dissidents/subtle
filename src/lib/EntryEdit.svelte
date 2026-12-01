@@ -10,11 +10,12 @@ import RichEditToolbar from './component/richedit/RichEditToolbar.svelte';
 
 import { SubtitleEntry, type Positioning } from './core/Subtitles.svelte';
 import { AlignMode, type LabelType } from "./core/Labels";
-import { CompiledLintProfile } from './core/LintProfile';
+import { CompiledLintProfile, CompoundLinter } from './core/LintProfile';
 
 import { Editing, Selection } from './frontend/Editing';
 import { ChangeType, Source } from './frontend/Source';
 import { Frontend } from './frontend/Frontend';
+import { Compatibility } from './frontend/Compatibility.svelte';
 
 import { NumberInput } from '@the_dissidents/svelte-ui';
 import { EllipsisIcon, PlusIcon } from '@lucide/svelte';
@@ -37,8 +38,12 @@ let editingLabel: LabelType = $state('none');
 let uiFocus = Frontend.uiFocus;
 
 function updateLinters() {
+  const compatLinter = Compatibility.getLinter();
   return new SvelteMap(Source.subs.styles.map(
-    (x) => [x, x.lintProfile ? new CompiledLintProfile(x.lintProfile) : undefined] as const));
+    (x) => [x, new CompoundLinter([
+      x.lintProfile ? new CompiledLintProfile(x.lintProfile) : undefined,
+      compatLinter,
+    ])] as const));
 }
 
 let linters = $state(updateLinters());
@@ -54,6 +59,7 @@ Source.onSubtitlesChanged.bind(me, (type) => {
 });
 
 Source.onSubtitleObjectReload.bind(me, () => {
+  linters = updateLinters();
   editFormUpdateCounter++;
 });
 

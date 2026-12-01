@@ -2,6 +2,7 @@ console.info('Source loading');
 
 import { Debug } from "../Debug";
 import { Subtitles } from "../core/Subtitles.svelte";
+import { COMPATIBILITY_ENCODINGS } from "../core/Compatibility";
 import { Format } from "../core/formats/SimpleFormats";
 import { InterfaceConfig } from "../config/Groups";
 import { Memorized } from "../config/MemorizedValue.svelte";
@@ -19,8 +20,7 @@ import * as z from "zod/v4-mini";
 
 import { TimelineHandle } from "../component/timeline/Input.svelte";
 import { MAPI } from "../API";
-import { unwrapFunctionStore, _ } from 'svelte-i18n';
-const $_ = unwrapFunctionStore(_);
+import { _ } from 'svelte-i18n';
 
 export type Snapshot = {
     currentVersion: number, // -1 means not saved
@@ -95,8 +95,8 @@ async function doAutoSave() {
         lastAutosaveVersion = savingVersion;
 
         await Debug.info('autosaved', currentFile ?? '<untitled>');
-        Frontend.setStatus($_('msg.autosave-complete', {values: {time: new Date().toLocaleTimeString(),}}));
-    }, $_('msg.autosave-failed'));
+        Frontend.setStatus(get(_)('msg.autosave-complete', {values: {time: new Date().toLocaleTimeString(),}}));
+    }, get(_)('msg.autosave-failed'));
 }
 
 async function cleanAutosave() {
@@ -119,7 +119,7 @@ async function cleanAutosave() {
                 await Debug.trace('cleaned autosave:', name);
             }
         }
-    }, $_('msg.failed-to-clean-autosave'));
+    }, get(_)('msg.failed-to-clean-autosave'));
 }
 
 const zFileSaveState = z.object({
@@ -203,7 +203,7 @@ export const Source = {
 
     async undo() {
         if (!this.canUndo()) {
-            Frontend.setStatus($_('msg.nothing-to-undo'), 'error');
+            Frontend.setStatus(get(_)('msg.nothing-to-undo'), 'error');
             return false;
         }
         const top = undoStack.pop()!;
@@ -212,20 +212,20 @@ export const Source = {
         Debug.assert(!!snap);
         readSnapshot(snap, await MAPI.readUndo());
         this.onUndoBufferChanged.dispatch();
-        Frontend.setStatus($_('msg.undone', {values: {op: top.description}}), 'info');
+        Frontend.setStatus(get(_)('msg.undone', {values: {op: top.description}}), 'info');
         return true;
     },
 
     async redo() {
         if (!this.canRedo()) {
-            Frontend.setStatus($_('msg.nothing-to-redo'), 'error');
+            Frontend.setStatus(get(_)('msg.nothing-to-redo'), 'error');
             return false;
         }
         const top = redoStack.pop()!;
         undoStack.push(top);
         readSnapshot(top, await MAPI.readRedo());
         this.onUndoBufferChanged.dispatch();
-        Frontend.setStatus($_('msg.redone', {values: {op: top.description}}), 'info');
+        Frontend.setStatus(get(_)('msg.redone', {values: {op: top.description}}), 'info');
         return true;
     },
 
@@ -263,12 +263,34 @@ export const Source = {
         this.onUndoBufferChanged.dispatch();
     },
 
-    async exportTo(file: string, text: string) {
+    async exportTo(file: string, text: string, useCompatibility = true) {
         return guardAsync(async () => {
-            await fs.writeTextFile(file, text);
-            Frontend.setStatus($_('msg.exported-to-file', {values: {file}}));
+            const compat = this.subs.compatibilityMode;
+            if (useCompatibility && compat) {
+                const result = await MAPI.writeFileEncoded(file, text, compat);
+                switch (result.type) {
+                    case 'ok':
+                        break;
+                    case 'unmappable':
+                        Frontend.setStatus(get(_)('msg.export-failed-unsupported-characters', {
+                            values: {
+                                encoding: COMPATIBILITY_ENCODINGS[compat],
+                                n: result.data.length,
+                            }
+                        }), 'error');
+                        return false;
+                    case 'error':
+                        throw new Error(result.data);
+                    default:
+                        Debug.never(result);
+                }
+            } else {
+                await fs.writeTextFile(file, text);
+            }
+
+            Frontend.setStatus(get(_)('msg.exported-to-file', {values: {file}}));
             return true;
-        }, $_('msg.error-when-writing-to-file', {values: {file}}), false);
+        }, get(_)('msg.error-when-writing-to-file', {values: {file}}), false);
     },
 
     async saveTo(file: string, text: string, method: 'compressed' | 'plain') {
@@ -285,7 +307,7 @@ export const Source = {
                     Debug.never(method);
             }
 
-            Frontend.setStatus($_('msg.saved-to-file', {values: {file}}));
+            Frontend.setStatus(get(_)('msg.saved-to-file', {values: {file}}));
             savedVersion.set(savingVersion);
             lastAutosaveVersion = savingVersion;
 
@@ -295,7 +317,7 @@ export const Source = {
             }
             await cleanAutosave();
             return true;
-        }, $_('msg.error-when-writing-to-file', {values: {file}}), false);
+        }, get(_)('msg.error-when-writing-to-file', {values: {file}}), false);
     },
 
     startAutoSave() {
@@ -317,11 +339,11 @@ export const Source = {
 }
 
 export const SourceCommands = {
-    undo: new UICommand(() => $_('category.document'),
+    undo: new UICommand(() => get(_)('category.document'),
         [ CommandBinding.from(['CmdOrCtrl+Z'], ['Table', 'Timeline']),
           CommandBinding.from(['CmdOrCtrl+Alt+Z']) ],
     {
-        name: () => $_('menu.undo'),
+        name: () => get(_)('menu.undo'),
         call: async () => {
             if (TimelineHandle.isDuringAction())
                 await TimelineHandle.interruptAction();
@@ -329,11 +351,11 @@ export const SourceCommands = {
                 await Source.undo();
         }
     }),
-    redo: new UICommand(() => $_('category.document'),
+    redo: new UICommand(() => get(_)('category.document'),
         [ CommandBinding.from(['CmdOrCtrl+Shift+Z'], ['Table', 'Timeline']),
           CommandBinding.from(['CmdOrCtrl+Alt+Shift+Z']) ],
     {
-        name: () => $_('menu.redo'),
+        name: () => get(_)('menu.redo'),
         call: async () => {
             if (!TimelineHandle.isDuringAction())
                 await Source.redo();

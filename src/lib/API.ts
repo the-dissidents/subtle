@@ -9,6 +9,7 @@ import type { BufferHandle, ReadonlyBufferHandle, SlabBuffer } from './details/S
 import type { DiffEntry } from './bindings/DiffEntry';
 import type { EntryScorer } from './bindings/EntryScorer';
 import type { MatchResult } from './bindings/MatchResult';
+import type { EncodeResult } from './bindings/EncodeResult';
 
 export class MediaError extends Error {
     constructor(msg: string, public readonly from: string) {
@@ -485,6 +486,19 @@ export const MAPI = {
 
     async writeSubz(path: string, data: string) {
         await invoke<void>('write_subz', { path, data });
+    },
+
+    /** Returns the encodable code points, or `null` if the encoding supports all Unicode. */
+    async encodableCodepoints(encoding: string) {
+        return await invoke<number[] | null>('encodable_codepoints', { encoding });
+    },
+
+    async checkTextEncoding(text: string, encoding: string) {
+        return await invoke<EncodeResult>('check_text_encoding', { text, encoding });
+    },
+
+    async writeFileEncoded(path: string, text: string, encoding: string) {
+        return await invoke<EncodeResult>('write_file_encoded', { path, text, encoding });
     },
 
     async takePendingFiles() {

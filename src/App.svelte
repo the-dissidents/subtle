@@ -26,7 +26,7 @@ import Timeline from '$lib/component/timeline/Timeline.svelte';
 import Preview from '$lib/component/preview/Preview.svelte';
 
 import { Resizer, TabPage, TabView, Tooltip, Banner } from '@the_dissidents/svelte-ui';
-import { BugIcon, CircleXIcon, ClosedCaptionIcon, CommandIcon, DownloadIcon, FileHeadphoneIcon, FilePlusCornerIcon, FilmIcon, FolderOpenIcon, Redo2Icon, SaveIcon, SavePlusIcon, SettingsIcon, TriangleAlertIcon, Undo2Icon, UploadIcon } from '@lucide/svelte';
+import { BugIcon, CircleXIcon, ClosedCaptionIcon, CommandIcon, DownloadIcon, FileHeadphoneIcon, FilePlusCornerIcon, FilmIcon, FolderOpenIcon, Redo2Icon, SaveIcon, SavePlusIcon, SettingsIcon, SnailIcon, TriangleAlertIcon, Undo2Icon, UploadIcon } from '@lucide/svelte';
 
 import PropertiesToolbox from '$lib/toolbox/PropertiesToolbox.svelte';
 import SearchToolbox from '$lib/toolbox/SearchToolbox.svelte';
@@ -41,6 +41,7 @@ import { Playback, PlaybackCommands } from '$lib/frontend/Playback';
 import { Source, SourceCommands } from '$lib/frontend/Source';
 import { KeybindingManager } from '$lib/frontend/Keybinding';
 import { Editing, Selection } from '$lib/frontend/Editing';
+import { Compatibility } from '$lib/frontend/Compatibility.svelte';
 import { Frontend } from '$lib/frontend/Frontend';
 
 import { Basic } from '$lib/Basic';
@@ -49,12 +50,14 @@ import { MAPI } from '$lib/API';
 import { Fonts } from '$lib/Fonts';
 import { Dialog } from '$lib/dialog';
 import DialogOutlet, { openDialog } from '$lib/DialogOutlet.svelte';
+import { COMPATIBILITY_ENCODINGS, CompatibilityEncodingId } from '$lib/core/Compatibility';
 
 import * as z from "zod/v4-mini";
 import { onMount } from 'svelte';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from '@tauri-apps/api/event';
+import { Menu } from '@tauri-apps/api/menu';
 import { arch, platform, version } from '@tauri-apps/plugin-os';
 import { restoreStateCurrent, saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state';
 
@@ -225,6 +228,7 @@ onMount(() => {
   if (!popoverSupported) {
     versionBanner.open = true;
   }
+  $inspect(Source.subs.compatibilityMode);
 });
 
 const observer = new PerformanceObserver((list) => {
@@ -370,6 +374,39 @@ observer.observe({ type: 'paint', buffered: true });
       </li>
       <li class='separator'></li>
       <li class="label">{$filenameDisplay}</li>
+
+      <li class='compat'>
+        <Tooltip text={$_('menu.compatibility-mode')} position="bottom">
+          <button aria-label={$_('menu.compatibility-mode')}
+                  class:active={!!Source.subs.compatibilityMode}
+                  onclick={async () => {
+                    await (await Menu.new({ items: [
+                      ...Object.entries(COMPATIBILITY_ENCODINGS).map(([k, v]) => ({
+                        text: v,
+                        checked: Source.subs.compatibilityMode == k,
+                        action: () => {
+                          Source.subs.compatibilityMode = k as CompatibilityEncodingId;
+                          // Compatibility.update(k as CompatibilityEncodingId);
+                        }
+                      })),
+                      { item: 'Separator' },
+                      ...Source.subs.compatibilityMode ? [{
+                        text: '关闭',
+                        action: () => Compatibility.update(null)
+                      }] : []
+                    ] })).popup();
+                  }}>
+            <SnailIcon />
+            {#if Source.subs.compatibilityMode}
+              <span>兼容模式：
+                {COMPATIBILITY_ENCODINGS[Source.subs.compatibilityMode]}
+              </span>
+            {/if}
+          </button>
+        </Tooltip>
+      </li>
+
+      <li class='separator'></li>
       <li>
         <Tooltip text={$_('menu.bug')} position="bottom">
           <button aria-label={$_('menu.bug')}
@@ -495,23 +532,24 @@ observer.observe({ type: 'paint', buffered: true });
   }
   ul.menu {
     background-color: var(--uchu-yin-4);
-  }
-  ul.menu button {
-    background-color: transparent;
-    color: white;
-  }
-  ul.menu button:not([disabled]):hover {
-    background-color: var(--uchu-yin-2) !important;
-  }
-  ul.menu button[disabled] {
-    color: gainsboro;
-  }
-  ul.menu .label {
-    color: rgb(226, 223, 223);
-    background-color: transparent;
-  }
-  ul.menu .separator {
-    background-color: rgb(193, 193, 193);
+
+    button {
+      background-color: transparent;
+      color: white;
+      &[disabled] {
+        color: gainsboro;
+      }
+      &:not([disabled]):hover {
+        background-color: var(--uchu-yin-3) !important;
+      }
+    }
+    .label {
+      color: rgb(226, 223, 223);
+      background-color: transparent;
+    }
+    .separator {
+      background-color: rgb(193, 193, 193);
+    }
   }
   .twinkling.error {
     --twinkle-color: var(--uchu-red-3);
@@ -528,12 +566,12 @@ observer.observe({ type: 'paint', buffered: true });
   ul.menu button {
     color: white;
     background-color: transparent;
-  }
-  ul.menu button:not([disabled]):hover {
-    background-color: var(--uchu-yin-6) !important;
-  }
-  ul.menu button[disabled] {
-    color: var(--uchu-yin-4);
+    &:not([disabled]):hover {
+      background-color: var(--uchu-yin-6) !important;
+    }
+    &[disabled] {
+      color: var(--uchu-yin-4);
+    }
   }
   ul.menu .label {
     color: rgb(226, 223, 223);
@@ -594,6 +632,20 @@ ul.menu {
   cursor: default;
   user-select: none; -webkit-user-select: none;
   -moz-user-select: none; -ms-user-select: none;
+
+  li {
+    display: flex;
+    flex-direction: row;
+
+    .active {
+      background-color: gray;
+    }
+
+    &.compat span {
+      margin-left: 5px;
+      font-size: 90%;
+    }
+  }
 }
 
 header {

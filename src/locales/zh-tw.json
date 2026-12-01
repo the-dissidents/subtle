@@ -148,6 +148,7 @@
     "change-style": "更改樣式",
     "combine-by-matching-time": "合併時間相近的項目",
     "combine-dtw": "智慧合併",
+    "compatibility": "編輯相容模式",
     "custom-alignment": "編輯對齊方式",
     "delete-channel": "刪除頻道",
     "delete-style": "刪除樣式",
@@ -276,6 +277,9 @@
     "overall": "整體",
     "time-modification-index": "時間軸改動佔比",
     "title": "對比報告"
+  },
+  "compatlint": {
+    "unsupported-character": "「{char}」（U+{code}）無法以 {encoding} 表示"
   },
   "config": {
     "arrow-navigation-type": "上下方向鍵選擇設定",
@@ -706,6 +710,7 @@
     "errorbanner-more": "如何回報問題？",
     "errorbanner-open": "開發者工具",
     "experimental": "實驗性功能，某些部分可能無法正常工作",
+    "export-failed-unsupported-characters": "無法以 {encoding} 匯出：有 {n} 個字元無法表示",
     "exported-to-file": "已匯出：{file}",
     "extracting-subtitle-track": "正在提取字幕",
     "failed-to-clean-autosave": "清理自動儲存檔案時出錯",
