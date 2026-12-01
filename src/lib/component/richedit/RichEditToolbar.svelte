@@ -218,6 +218,7 @@
 </fieldset>
 
 <style lang='scss'>
+@use "../../../util.scss" as *;
   b, i, u, s {
     font-family: 'Times New Roman', Times, serif;
   }
@@ -227,17 +228,14 @@
     flex-direction: row;
     padding: 5px;
     margin: 2px;
-    border-radius: 3px;
-    border: 1px solid var(--uchu-gray-4);
+    border-radius: v(border-radius-large);
+    border: 1px solid;
+    @include colorvars(border-color, box-border);
     overflow-x: scroll;
 
     flex-shrink: 0;
     min-width: 0;
     scrollbar-width: thin;
-
-    @media (prefers-color-scheme: dark) {
-      border-color: var(--uchu-yin-7);
-    }
 
     & * {
       flex-shrink: 0;
@@ -251,16 +249,9 @@
     }
   }
 
-/*
-  .legend {
-    color: gray;
-    margin-right: 1em;
-    word-break: keep-all;
-  }
-*/
-
   .separator {
     margin-inline: 10px;
-    border-left: 1px solid lightgray;
+    border-left: 1px solid;
+    @include colorvars(border-color, separator);
   }
 </style>

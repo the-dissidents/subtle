@@ -160,7 +160,7 @@ export class SubtitleRenderer {
         this.#dirty = true;
     }
 
-    #searchCurrentEntries() {
+    #searchCurrentEntries(): boolean {
         const n = this.#sortedEntries.length;
         const next: WrappedEntry[] = [];
         if (n > 0) {
@@ -196,6 +196,7 @@ export class SubtitleRenderer {
             this.#currentEntries = next;
             this.#dirty = true;
         }
+        return changed;
     }
 
     #basePoint(align: AlignMode, style: SubtitleStyle, pos: Positioning): [number, number, 1 | -1] {
@@ -303,10 +304,10 @@ export class SubtitleRenderer {
         this.onLayoutChanged.dispatch(this.#layout);
     }
 
-    setTime(time: number) {
-        if (time == this.currentTime) return;
+    setTime(time: number): boolean {
+        if (time == this.currentTime) return false;
         this.#currentTime = time;
-        this.#searchCurrentEntries();
+        return this.#searchCurrentEntries();
     }
 }
 

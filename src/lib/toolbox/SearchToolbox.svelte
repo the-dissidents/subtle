@@ -57,7 +57,7 @@ import { Filter, type MetricFilter } from '../core/Filter';
 import { RichText } from '../core/RichText';
 
 import { Editing, Selection, SelectMode } from '../frontend/Editing';
-import { ChangeCause, ChangeType, Source } from '../frontend/Source';
+import { ChangeCause, ChangeType, Source } from '../frontend/Source.svelte';
 
 import FilterEdit from '../FilterEdit.svelte';
 import StyleSelect from '../StyleSelect.svelte';

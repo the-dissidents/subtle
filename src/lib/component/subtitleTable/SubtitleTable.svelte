@@ -14,7 +14,7 @@ import { DeleteIcon, PenLineIcon, PlusIcon } from "@lucide/svelte";
 import { onMount } from "svelte";
 import { _, locale } from 'svelte-i18n';
 import MessagePopup from "./MessagePopup.svelte";
-import { Source } from "$lib/frontend/Source";
+import { Source } from "$lib/frontend/Source.svelte";
 
 let canvas = $state<HTMLCanvasElement>();
 let uiFocus = Frontend.uiFocus;
@@ -120,37 +120,34 @@ onMount(() => {
 {/snippet}
 
 <style lang='scss'>
-  @media (prefers-color-scheme: dark) {
-    .container button {
-      background-color: var(--uchu-yin-5);
-    }
-  }
-
+@use "../../../util.scss" as *;
   .form {
     display: flex;
     flex-direction: column;
     text-align: start;
-  }
-  .form select {
-    flex-grow: 1;
-    min-width: 80px;
-    vertical-align: middle;
-  }
-  .form hr {
-    border-bottom: 1px solid gray;
+
+    select {
+      flex-grow: 1;
+      min-width: 80px;
+      vertical-align: middle;
+    }
+    hr {
+      @include separator;
+    }
   }
 
   .container {
     position: relative;
     width: 100%;
     height: 100%;
-  }
-  .container > button {
-    position: absolute;
-    top: 0;
-    right: 0;
-    margin-right: 12px;
-    margin-top: 2px;
+
+    > button {
+      position: absolute;
+      top: 0;
+      right: 0;
+      margin-right: 12px;
+      margin-top: 2px;
+    }
   }
 
   canvas {

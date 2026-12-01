@@ -15,7 +15,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import type { SvelteHTMLElements } from 'svelte/elements';
   import { Linter, LinterKey } from "./Lint";
-  import type { CompiledLintProfile } from "../../core/LintProfile";
+  import type { LintChecker } from "../../core/LintProfile";
   import { RestartableTask } from "../../details/RestartableTask";
   import { Popup } from "@the_dissidents/svelte-ui";
   import type { Diagnostic } from "../../linter/Common";
@@ -26,7 +26,7 @@
 
   interface Props extends DIV {
     text: RichText,
-    linter?: CompiledLintProfile,
+    linter?: LintChecker,
     deinit?: (x: RichText) => void,
     onBlur?: (x: RichText) => void,
     onFocus?: (x: RichText) => void,
@@ -103,7 +103,7 @@
   const italic = toggleMark(RichTextSchema.marks.italic);
   const underline = toggleMark(RichTextSchema.marks.underline);
 
-  const lintTask = new RestartableTask(async ([linter]: [CompiledLintProfile]) => {
+  const lintTask = new RestartableTask(async ([linter]: [LintChecker]) => {
     if (!view) return;
     const diagnostics = linter.check(RichText.toString(text));
     await Basic.wait(0); // prevent nested transaction
@@ -221,6 +221,7 @@
 </Popup>
 
 <style lang='scss'>
+@use "../../../util.scss" as *;
   div.editor {
     width: 100%;
     min-height: 1lh;
@@ -229,13 +230,14 @@
     cursor: text;
 
     :global(.virtual-selection) {
-      background-color: gainsboro;
+      @include colors(background-color, v(uchu-yin-2), v(uchu-yin-6));
       height: 1lh;
     }
 
     :global(.lint) {
-      text-decoration: red underline;
-      background-color: pink;
+      text-decoration: underline;
+      @include colors(text-decoration-color, v(uchu-red-6), v(uchu-red-3));
+      @include colors(background-color, v(uchu-red-1), v(uchu-red-9));
     }
   }
 
@@ -243,10 +245,8 @@
     display: inline-block;
 
     code {
+      @include code;
       white-space: pre-wrap;
-      background-color: #eee;
-      border-radius: 3px;
-      padding: 0 3px;
     }
     :global(.lucide) {
       display: inline;

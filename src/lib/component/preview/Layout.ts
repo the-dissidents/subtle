@@ -2,7 +2,7 @@ import { CanvasManager } from "../../CanvasManager";
 import { Debug } from "../../Debug";
 import type { Positioning, SubtitleEntry } from "../../core/Subtitles.svelte";
 import { Playback } from "../../frontend/Playback";
-import { ChangeType, Source } from "../../frontend/Source";
+import { ChangeType, Source } from "../../frontend/Source.svelte";
 import { SubtitleRenderer } from "./SubtitleRenderer";
 import { MediaConfig } from "./Config";
 
@@ -75,8 +75,8 @@ export class PreviewLayout {
             Playback.player = null;
         });
         Playback.onPositionChanged.bind(this, (pos) => {
-            this.#subsRenderer.setTime(pos);
-            this.#manager.requestRender();
+            if (this.#subsRenderer.setTime(pos) || !Playback.isPlaying)
+                this.#manager.requestRender();
         });
 
         this.#manager.onMouseMove.bind(this, (ev) => {

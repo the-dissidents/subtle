@@ -12,6 +12,7 @@ import * as Color from "colorjs.io/fn";
 import type { RichText } from "./RichText";
 import { WrapStyle } from "../details/TextLayout";
 import { LintProfile } from "./LintProfile";
+import { CompatibilityEncodingId } from "./Compatibility";
 
 export const ZStyleBase = z.object({
     name:                         z.string(),
@@ -46,12 +47,13 @@ export const ZStyleBase = z.object({
 });
 
 export const ZMetadata = z.object({
-    title:         z._default(z.string(), ''),
-    language:      z._default(z.string(), ''),
-    width:         z._default(z.int().check(z.positive()), 1920),
-    height:        z._default(z.int().check(z.positive()), 1080),
-    scalingFactor: z._default(z.number().check(z.positive()), 1),
-    framerate:     z._default(z.nullable(z.number().check(z.positive())), null),
+    title:          z._default(z.string(), ''),
+    language:       z._default(z.string(), ''),
+    width:          z._default(z.number().check(z.positive()), 1920),
+    height:         z._default(z.number().check(z.positive()), 1080),
+    scalingFactor:  z._default(z.number().check(z.positive()), 1),
+    framerate:      z._default(z.nullable(z.number().check(z.positive())), null),
+    playbackOffset: z._default(z.number(), 0),
     special: z.object({
         untimedText:        z._default(z.string(), ''),
     }),
@@ -133,6 +135,8 @@ export class Subtitles {
     /** The order of the styles should be strictly the reverse of the ASS display order */
     styles: SubtitleStyle[] = $state([SubtitleStyle.new('default')]);
     entries: SubtitleEntry[] = [];
+
+    compatibilityMode: CompatibilityEncodingId | null = $state(null);
     migrated: MigrationInfo = 'none';
 
     view = $state({
@@ -149,7 +153,10 @@ export class Subtitles {
     });
 
     static #createMetadata(): SubtitleMetadata {
-        return ZMetadata.parse({ special: {}, uiState: {} });
+        return ZMetadata.parse({
+            special: {},
+            uiState: {},
+        });
     }
 
     /** Note: only copies styles from base */

@@ -4,7 +4,7 @@ import { SubtitleStyle, type SubtitleEntry } from '../core/Subtitles.svelte';
 import { type LabelType } from "../core/Labels";
 import { RichText } from "../core/RichText";
 import { Selection } from '../frontend/Editing';
-import { ChangeType, Source } from "../frontend/Source";
+import { ChangeType, Source } from "../frontend/Source.svelte";
 
 import DialogBase from '../DialogBase.svelte';
 import LabelSelect from "../LabelSelect.svelte";

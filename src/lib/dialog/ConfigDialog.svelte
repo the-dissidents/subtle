@@ -161,43 +161,9 @@ locale.subscribe(() => refresh++);
 </DialogBase>
 
 <style lang='scss'>
-@media (prefers-color-scheme: light) {
-  h3.groupname {
-    border-bottom: 1px solid gray;
-  }
-  .line {
-    border-bottom: dashed 1px var(--uchu-yin-2);
-  }
-  td.description {
-    color: var(--uchu-yin-6);
-  }
-  p.description {
-    color: var(--uchu-yin-8);
-  }
-  .notice {
-    color: var(--uchu-yin-8);
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  h3.groupname {
-    border-bottom: 1px solid gray;
-  }
-  .line {
-    border-bottom: dashed 1px var(--uchu-yin-6);
-  }
-  td.description {
-    color: var(--uchu-yin-4);
-  }
-  p.description {
-    color: var(--uchu-yin-2);
-  }
-  .notice {
-    color: var(--uchu-yin-2);
-  }
-}
-
+@use "../../util.scss" as *;
 h3.groupname {
+  @include separator;
   margin: 0 0 3px 0;
   text-align: start;
   font-size: 100%;
@@ -207,17 +173,15 @@ table {
   margin-bottom: 20px;
   width: 100%;
 }
-
 table td.key {
   white-space: nowrap;
 }
-
 .line {
+  @include colors(border-bottom, dashed 1px v(separator-minor-light), dashed 1px v(separator-minor-dark));
   flex-grow: 1;
   margin-left: 5px;
   height: 0.75lh;
 }
-
 input[type='checkbox'] {
   width: auto;
 }
@@ -230,20 +194,18 @@ input[type='radio'] {
 label {
   font-size: 90%;
 }
-td.description {
+td.description, p.description {
+  @include muted;
   font-size: 90%;
   text-align: justify;
-  padding-left: 50px;
-  margin: 5px 0 5px 0;
+  margin: 5px 0;
   line-height: 1.4em;
 }
-p.description {
-  font-size: 90%;
-  text-align: justify;
-  margin: 5px 0 5px 0;
-  line-height: 1.4em;
+td.description {
+  padding-left: 50px;
 }
 .notice {
+  @include muted;
   font-size: 90%;
   margin: 0 0 5px 0;
   align-content: end;

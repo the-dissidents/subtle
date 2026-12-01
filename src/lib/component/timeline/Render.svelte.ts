@@ -4,11 +4,16 @@ import { LabelColor, theme } from "../../Theming.svelte";
 import { TimelineLayout } from "./Layout";
 import { InterfaceConfig, MainConfig } from "../../config/Groups";
 import { Basic } from "../../Basic";
-import { TimelineConfig } from "./Config";
+import { TimelineCommands, TimelineConfig } from "./Config";
 import { type TimelineInput } from "./Input.svelte";
+import { MoveCursor } from "./actions/MoveCursor";
+import { BoxSelect } from "./actions/BoxSelect";
+import { DragMove } from "./actions/DragMove";
+import { Scale } from "./actions/Scale";
 import { hook } from "../../details/Hook.svelte";
-import { Source } from "../../frontend/Source";
+import { Source } from "../../frontend/Source.svelte";
 import { Editing } from "$lib/frontend/Editing";
+import type { SubtitleEntry } from "../../core/Subtitles.svelte";
 
 const HEADER_BACK       = $derived(theme.isDark ? 'hsl(0deg 0% 20%/50%)' : 'hsl(0deg 0% 75%/50%)');
 const TICK_COLOR        = $derived(theme.isDark ? 'white' : 'gray');
@@ -66,6 +71,13 @@ export class TimelineRenderer {
 	#waveY = new Float32Array(0);
 	#textWidthCache = new Map<string, number>();
 	#cachedTextFont = '';
+	#waveformCanvas: HTMLCanvasElement | null = null;
+	#waveformCtx: CanvasRenderingContext2D | null = null;
+	#waveformKey = '';
+	#tracksCanvas: HTMLCanvasElement | null = null;
+	#tracksCtx: CanvasRenderingContext2D | null = null;
+	#tracksKey = '';
+	#cachedSelection: SubtitleEntry[] = [];
 
 	constructor(private layout: TimelineLayout, private input: TimelineInput) {
 		this.manager = layout.manager;
@@ -73,7 +85,10 @@ export class TimelineRenderer {
 
 		MainConfig.hook(
 			() => theme.isDark,
-			() => this.manager.requestRender());
+			() => {
+				this.layout.invalidateStatic();
+				this.manager.requestRender();
+			});
 
 		hook(
 			() => Playback.playArea.setting,
@@ -95,6 +110,100 @@ export class TimelineRenderer {
 		return w;
 	}
 
+	#selectionChanged(): boolean {
+		const sel = this.input.selection;
+		if (sel.size !== this.#cachedSelection.length) return true;
+		for (let i = 0; i < this.#cachedSelection.length; i++) {
+			if (!sel.has(this.#cachedSelection[i])) return true;
+		}
+		return false;
+	}
+
+	#createLayerCanvas(): [HTMLCanvasElement, CanvasRenderingContext2D | null] {
+		const c = document.createElement('canvas');
+		c.setAttribute('aria-hidden', 'true');
+		c.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;visibility:hidden;';
+		this.layout.canvas.parentElement?.appendChild(c);
+		return [c, c.getContext('2d', { alpha: true })];
+	}
+
+	#renderStaticLayer(ctx: CanvasRenderingContext2D) {
+		const dpr = window.devicePixelRatio;
+		const physW = Math.max(1, ctx.canvas.width);
+		const physH = Math.max(1, ctx.canvas.height);
+		const [scrollX, scrollY] = this.manager.scroll;
+
+		// Re-render tracks layer live only during interactions that mutate entries
+		// (keep cache active during MoveCursor, BoxSelect, Scale, and unstarted DragMove clicks)
+		const action = this.input.currentAction;
+		const isDynamicEdit = (action !== undefined
+			&& !(action instanceof MoveCursor)
+			&& !(action instanceof BoxSelect)
+			&& !(action instanceof Scale)
+			&& !(action instanceof DragMove && !action.started))
+			|| this.input.splitting !== null
+			|| TimelineCommands.holdToCreateEntry1.activated
+			|| TimelineCommands.holdToCreateEntry2.activated;
+
+		if (!this.#waveformCanvas && typeof document !== 'undefined') {
+			[this.#waveformCanvas, this.#waveformCtx] = this.#createLayerCanvas();
+			[this.#tracksCanvas, this.#tracksCtx] = this.#createLayerCanvas();
+		}
+
+		if (!this.#waveformCanvas || !this.#waveformCtx
+		 || !this.#tracksCanvas || !this.#tracksCtx)
+		{
+			this.#renderWaveform(ctx);
+			this.#renderRuler(ctx);
+			this.#renderTracks(ctx);
+			return;
+		}
+
+		const sharedViewport = `${physW}|${physH}|${dpr}|${scrollX}|${scrollY}|${this.layout.scale}`
+			+ `|${this.layout.leftColumnWidth}|${theme.isDark ? 1 : 0}`;
+
+		// Layer 1: Waveform, pending gaps, and keyframes (independent of subtitle edits/selection)
+		const waveformKey = `${sharedViewport}|${this.layout.minPosition}|${Playback.offset}`
+			+ `|${TimelineConfig.data.showKeyframes ? 1 : 0}|${this.layout.waveformRevision}`;
+		if (waveformKey !== this.#waveformKey) {
+			if (this.#waveformCanvas.width !== physW) this.#waveformCanvas.width = physW;
+			if (this.#waveformCanvas.height !== physH) this.#waveformCanvas.height = physH;
+			const wctx = this.#waveformCtx;
+			wctx.resetTransform();
+			wctx.scale(dpr, dpr);
+			wctx.clearRect(0, 0, this.layout.width, this.layout.height);
+			wctx.translate(-scrollX, -scrollY);
+			this.#renderWaveform(wctx);
+			this.#waveformKey = waveformKey;
+		}
+
+		// Layer 2: Ruler and subtitle tracks (independent of waveform sampling progress)
+		const activeChannelIdx = Editing.activeChannel
+			? this.layout.shownStyles.indexOf(Editing.activeChannel) : -1;
+		const tracksKey = `${sharedViewport}|${this.layout.entryHeight}`
+			+ `|${InterfaceConfig.data.fontFamily}|${TimelineConfig.data.fontSize}`
+			+ `|${activeChannelIdx}|${this.layout.tracksRevision}`;
+		if (isDynamicEdit || tracksKey !== this.#tracksKey || this.#selectionChanged()) {
+			if (this.#tracksCanvas.width !== physW) this.#tracksCanvas.width = physW;
+			if (this.#tracksCanvas.height !== physH) this.#tracksCanvas.height = physH;
+			const tctx = this.#tracksCtx;
+			tctx.resetTransform();
+			tctx.scale(dpr, dpr);
+			tctx.clearRect(0, 0, this.layout.width, this.layout.height);
+			tctx.translate(-scrollX, -scrollY);
+			this.#renderRuler(tctx);
+			this.#renderTracks(tctx);
+			this.#tracksKey = isDynamicEdit ? '' : tracksKey;
+			this.#cachedSelection = [...this.input.selection];
+		}
+
+		ctx.save();
+		ctx.resetTransform();
+		ctx.drawImage(this.#waveformCanvas, 0, 0);
+		ctx.drawImage(this.#tracksCanvas, 0, 0);
+		ctx.restore();
+	}
+
 	async #render(ctx: CanvasRenderingContext2D) {
 		if (this.layout.requestedLayout)
 			await this.layout.layout(ctx);
@@ -104,9 +213,7 @@ export class TimelineRenderer {
 		const minScale = Math.max(this.layout.width / this.layout.positionSpan, 0.15);
 		if (this.layout.scale < minScale || this.layout.scale > 500)
 			await this.layout.setScale(this.layout.scale);
-		this.#renderWaveform(ctx);
-		this.#renderRuler(ctx);
-		this.#renderTracks(ctx);
+		this.#renderStaticLayer(ctx);
 		this.#renderCursor(ctx);
 		this.#renderLeftColumn(ctx);
 
@@ -231,14 +338,15 @@ export class TimelineRenderer {
 		if (TimelineConfig.data.showKeyframes
 		 && this.layout.scale * devicePixelRatio / sampler.keyframeResolution > 1)
 		{
-			const viewLeft = this.layout.offset;
+			const offset = Playback.offset;
+			const viewLeft = this.layout.offset + offset;
 			const viewRight = viewLeft + this.layout.width / this.layout.scale;
 			const keyframes = sampler.keyframesInRange(viewLeft, viewRight);
 			if (keyframes.length > 0) {
 				ctx.fillStyle = KEYFRAME_COLOR;
 				for (const kf of keyframes) {
 					ctx.fillRect(
-						kf * this.layout.scale + this.layout.leftColumnWidth, yscroll,
+						(kf - offset) * this.layout.scale + this.layout.leftColumnWidth, yscroll,
 						2, this.layout.height);
 				}
 			}
@@ -527,6 +635,7 @@ export class TimelineRenderer {
 
 		ctx.font = 'bold ' + font(TimelineConfig.data.fontSize);
 		ctx.fillStyle = INOUT_TEXT;
+		ctx.textAlign = 'start';
 		ctx.textBaseline = 'top';
 		const status = (area.start === undefined ? '' : 'IN ')
 								 + (area.end === undefined ? '' : 'OUT ')

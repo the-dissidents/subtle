@@ -26,7 +26,7 @@ import Timeline from '$lib/component/timeline/Timeline.svelte';
 import Preview from '$lib/component/preview/Preview.svelte';
 
 import { Resizer, TabPage, TabView, Tooltip, Banner } from '@the_dissidents/svelte-ui';
-import { BugIcon, CircleXIcon, ClosedCaptionIcon, CommandIcon, DownloadIcon, FileHeadphoneIcon, FilePlusCornerIcon, FilmIcon, FolderOpenIcon, Redo2Icon, SaveIcon, SavePlusIcon, SettingsIcon, TriangleAlertIcon, Undo2Icon, UploadIcon } from '@lucide/svelte';
+import { BugIcon, CircleXIcon, ClosedCaptionIcon, CommandIcon, DownloadIcon, FileHeadphoneIcon, FilePlusCornerIcon, FilmIcon, FolderOpenIcon, Redo2Icon, SaveIcon, SavePlusIcon, SettingsIcon, SnailIcon, TriangleAlertIcon, Undo2Icon, UploadIcon } from '@lucide/svelte';
 
 import PropertiesToolbox from '$lib/toolbox/PropertiesToolbox.svelte';
 import SearchToolbox from '$lib/toolbox/SearchToolbox.svelte';
@@ -38,9 +38,10 @@ import ReviewToolbox from '$lib/toolbox/ReviewToolbox.svelte';
 import { DialogCommands } from '$lib/frontend/Dialogs';
 import { Interface, InterfaceCommands, MEDIA_EXTENSIONS } from '$lib/frontend/Interface';
 import { Playback, PlaybackCommands } from '$lib/frontend/Playback';
-import { Source, SourceCommands } from '$lib/frontend/Source';
+import { Source, SourceCommands } from '$lib/frontend/Source.svelte';
 import { KeybindingManager } from '$lib/frontend/Keybinding';
 import { Editing, Selection } from '$lib/frontend/Editing';
+import { Compatibility } from '$lib/frontend/Compatibility.svelte';
 import { Frontend } from '$lib/frontend/Frontend';
 
 import { Basic } from '$lib/Basic';
@@ -49,12 +50,14 @@ import { MAPI } from '$lib/API';
 import { Fonts } from '$lib/Fonts';
 import { Dialog } from '$lib/dialog';
 import DialogOutlet, { openDialog } from '$lib/DialogOutlet.svelte';
+import { COMPATIBILITY_ENCODINGS, CompatibilityEncodingId } from '$lib/core/Compatibility';
 
 import * as z from "zod/v4-mini";
 import { onMount } from 'svelte';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from '@tauri-apps/api/event';
+import { Menu } from '@tauri-apps/api/menu';
 import { arch, platform, version } from '@tauri-apps/plugin-os';
 import { restoreStateCurrent, saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state';
 
@@ -238,8 +241,12 @@ observer.observe({ type: 'paint', buffered: true });
 <svelte:window
   onload={async () => {
     const time = performance.now();
-    void getVersion().then((x) => Debug.info(`------ SUBTLE ${x} on ${Basic.architecture} ${Basic.platform} ${Basic.osVersion} | load time: ${time}`));
+    const version = await MAPI.getWebviewVersion();
+    void getVersion().then((x) => Debug.info(`------ SUBTLE ${x} on ${Basic.architecture} ${Basic.platform} ${Basic.osVersion} webview=${version} | load time: ${time}`));
+
+    Editing.init();
     await Source.init();
+
     for (const file of await MAPI.takePendingFiles())
       await openFileFromOS(file);
   }}
@@ -366,6 +373,36 @@ observer.observe({ type: 'paint', buffered: true });
       </li>
       <li class='separator'></li>
       <li class="label">{$filenameDisplay}</li>
+
+      <li class='compat'>
+        <Tooltip text={$_('menu.compatibility-mode')} position="bottom">
+          <button aria-label={$_('menu.compatibility-mode')}
+                  class:active={!!Source.subs.compatibilityMode}
+                  onclick={async () => {
+                    await (await Menu.new({ items: [
+                      ...Object.entries(COMPATIBILITY_ENCODINGS).map(([k, v]) => ({
+                        text: v,
+                        checked: Source.subs.compatibilityMode == k,
+                        action: () => Compatibility.update(k as CompatibilityEncodingId)
+                      })),
+                      { item: 'Separator' },
+                      ...Source.subs.compatibilityMode ? [{
+                        text: '关闭',
+                        action: () => Compatibility.update(null)
+                      }] : []
+                    ] })).popup();
+                  }}>
+            <SnailIcon />
+            {#if Source.subs.compatibilityMode}
+              <span>兼容模式：
+                {COMPATIBILITY_ENCODINGS[Source.subs.compatibilityMode]}
+              </span>
+            {/if}
+          </button>
+        </Tooltip>
+      </li>
+
+      <li class='separator'></li>
       <li>
         <Tooltip text={$_('menu.bug')} position="bottom">
           <button aria-label={$_('menu.bug')}
@@ -485,65 +522,129 @@ observer.observe({ type: 'paint', buffered: true });
 {/if}
 
 <style lang='scss'>
-@media (prefers-color-scheme: light) {
-  footer {
-    background-color: var(--uchu-yin-2);
+@use "./util.scss" as *;
+
+/* The menu and the status bar are deliberately dark in both color schemes. */
+ul.menu {
+  @include colors(background-color, v(uchu-yin-4), v(uchu-yin-7));
+  display: flex;
+  align-items: center;
+  flex: none;
+  list-style-type: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  cursor: default;
+  user-select: none; -webkit-user-select: none;
+  -moz-user-select: none; -ms-user-select: none;
+
+  li {
+    display: flex;
+    flex-direction: row;
+    float: left;
+    flex: none;
+
+    .active {
+      @include colors(background-color, v(uchu-yin-6), v(uchu-yin-9));
+    }
+
+    &.compat span {
+      margin-left: 5px;
+      font-size: 90%;
+    }
   }
-  ul.menu {
-    background-color: var(--uchu-yin-4);
-  }
-  ul.menu button {
+
+  button {
+    display: flex;
+    min-width: max-content;
+    margin: 0;
+    padding: 10px 15px 10px;
+    border: none;
+    border-radius: 0;
     background-color: transparent;
-    color: white;
+    box-shadow: none;
+    font-size: 1rem;
+    text-align: center;
+    text-decoration: none;
+    color: v(uchu-yang);
+
+    &[disabled] {
+      @include colors(color, v(uchu-gray-3), v(uchu-yin-4));
+    }
+
+    &:not([disabled]):hover {
+      @include colors(background-color, v(uchu-yin-3), v(uchu-yin-6));
+    }
   }
-  ul.menu button:not([disabled]):hover {
-    background-color: var(--uchu-yin-2) !important;
-  }
-  ul.menu button[disabled] {
-    color: gainsboro;
-  }
-  ul.menu .label {
-    color: rgb(226, 223, 223);
+
+  .label {
+    display: block;
+    flex-grow: 1;
+    height: 100%;
+    margin: 0;
+    padding: 0 10px;
+    border: none;
     background-color: transparent;
+    color: v(uchu-gray-2);
+    text-align: start;
+    text-decoration: none;
   }
-  ul.menu .separator {
-    background-color: rgb(193, 193, 193);
-  }
-  .twinkling.error {
-    --twinkle-color: var(--uchu-red-3);
-  }
-  .twinkling.info {
-    --twinkle-color: var(--uchu-blue-3);
+
+  .separator {
+    display: block;
+    width: 1px;
+    min-height: 30px;
+    margin: 0 10px;
+    background-color: v(uchu-gray-6);
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  footer, ul.menu {
-    background-color: var(--uchu-yin-7);
+footer {
+  @include colors(background-color, v(uchu-yin-2), v(uchu-yin-7));
+  display: flex;
+  flex-direction: row;
+  margin: 5px 0 0 0;
+  padding: 5px 0;
+  border-radius: 4px;
+  text-align: left;
+
+  div {
+    padding: 0 7px;
+    font-size: 95%;
+    line-height: normal;
+    white-space: nowrap;
+
+    &.border {
+      @include colors(border-left, 1px solid v(uchu-gray-4), 1px solid v(uchu-yin-5));
+    }
+
+    &.message {
+      flex-grow: 1;
+      font-size: 100%;
+      overflow-x: scroll;
+    }
   }
-  ul.menu button {
-    color: white;
-    background-color: transparent;
+
+  span.label {
+    opacity: 0.7;
   }
-  ul.menu button:not([disabled]):hover {
-    background-color: var(--uchu-yin-6) !important;
-  }
-  ul.menu button[disabled] {
-    color: var(--uchu-yin-4);
-  }
-  ul.menu .label {
-    color: rgb(226, 223, 223);
-    background-color: transparent;
-  }
-  ul.menu .separator {
-    background-color: rgb(193, 193, 193);
-  }
-  .twinkling.error {
-    --twinkle-color: var(--uchu-red-3);
-  }
-  .twinkling.info {
-    --twinkle-color: var(--uchu-blue-3);
-  }
+}
+
+header {
+  margin: 0 0 5px 0;
+}
+
+.twinkling {
+  animation: twinkle-effect 0.3s ease-in-out 1;
+}
+
+.twinkling.error {
+  --twinkle-color: var(--uchu-red-3);
+}
+
+.twinkling.info {
+  --twinkle-color: var(--uchu-blue-3);
 }
 
 @keyframes twinkle-effect {
@@ -551,15 +652,11 @@ observer.observe({ type: 'paint', buffered: true });
     box-shadow: 0 0 0px 0px rgba(0, 0, 0, 0.0);
   }
   50% {
-    box-shadow: 0 0 2px 2px var(--twinkle-color);
+    box-shadow: 0 0 2px 2px v(twinkle-color);
   }
   100% {
     box-shadow: 0 0 0px 0px rgba(0, 0, 0, 0.0);
   }
-}
-
-.twinkling {
-  animation: twinkle-effect 0.3s ease-in-out 1;
 }
 
 .container {
@@ -576,89 +673,5 @@ observer.observe({ type: 'paint', buffered: true });
 .fixminheight {
   min-height: 0;
   min-width: 0;
-}
-
-ul.menu {
-  border-radius: 4px;
-  flex: none;
-  list-style-type: none;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  cursor: default;
-  user-select: none; -webkit-user-select: none;
-  -moz-user-select: none; -ms-user-select: none;
-}
-
-header {
-  margin: 0 0 5px 0;
-}
-
-footer {
-  display: flex;
-  flex-direction: row;
-  border-radius: 4px;
-
-  text-align: left;
-  padding: 5px 0;
-  margin: 5px 0 0 0;
-
-  div {
-    padding: 0 7px;
-    font-size: 95%;
-    line-height: normal;
-    white-space: nowrap;
-
-    &.border {
-      border-left: 1px solid gray;
-    }
-
-    &.message {
-      flex-grow: 1;
-      font-size: 100%;
-      overflow-x: scroll;
-    }
-  }
-
-  span.label {
-    opacity: 0.7;
-  }
-}
-
-ul.menu li {
-  float: left;
-  flex: none;
-}
-
-ul.menu button {
-  font-size: 1rem;
-  display: flex;
-  min-width: max-content;
-  border: none;
-  margin: 0;
-  border-radius: 0;
-  text-align: center;
-  padding: 10px 15px 10px;
-  text-decoration: none;
-  box-shadow: none;
-}
-
-ul.menu .label {
-  display: block;
-  border: none;
-  text-align: start;
-  flex-grow: 1;
-  height: 100%;
-  text-decoration: none;
-  padding: 0 10px 0 10px;
-}
-
-ul.menu .separator {
-  width: 1px;
-  min-height: 30px;
-  display: block;
-  margin: 0 10px;
 }
 </style>

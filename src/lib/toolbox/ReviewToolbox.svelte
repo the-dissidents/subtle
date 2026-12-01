@@ -4,13 +4,14 @@ import { LABEL_TYPES } from "$lib/core/Labels";
 import { DialogCommands } from "$lib/frontend/Dialogs";
 import LabelSelect from "$lib/LabelSelect.svelte";
 import { Memorized } from "../config/MemorizedValue.svelte";
-import { CompiledLintProfile } from "../core/LintProfile";
+import { CompiledLintProfile, CompoundLinter } from "../core/LintProfile";
+import { Compatibility } from "../frontend/Compatibility.svelte";
 import { RichText } from "../core/RichText";
 import { SubtitleEntry, type SubtitleStyle } from "../core/Subtitles.svelte";
 import { Debug } from "../Debug";
 import { Editing, Selection, SelectMode } from "../frontend/Editing";
 import { Frontend } from "../frontend/Frontend";
-import { ChangeCause, ChangeType, Source } from "../frontend/Source";
+import { ChangeCause, ChangeType, Source } from "../frontend/Source.svelte";
 import { Diagnostic } from "../linter/Common";
 
 import { ConfigRow, ConfigTable } from "@the_dissidents/svelte-ui";
@@ -18,8 +19,12 @@ import { _ } from 'svelte-i18n';
 import * as z from 'zod/mini';
 
 function getLinters() {
+  const compatLinter = Compatibility.getLinter();
   return new Map(Source.subs.styles.map((x) =>
-    [x, x.lintProfile ? new CompiledLintProfile(x.lintProfile) : undefined] as const));
+    [x, new CompoundLinter([
+      x.lintProfile ? new CompiledLintProfile(x.lintProfile) : undefined,
+      compatLinter,
+    ])] as const));
 }
 
 async function fixAll() {

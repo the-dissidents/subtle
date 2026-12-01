@@ -15,7 +15,7 @@ import { RichText } from '../core/RichText';
 import { Format } from "../core/formats/SimpleFormats";
 import { LinearFormatCombineStrategy } from "../core/SubtitleUtil.svelte";
 import { Interface } from '../frontend/Interface';
-import { Source } from '../frontend/Source';
+import { Source } from '../frontend/Source.svelte';
 import { InputConfig } from "../config/Groups";
 import { constructData, constructHTMLReport, constructOutput, type DataEntry } from "./CompareReport";
   import { Debug } from "$lib/Debug";
@@ -62,8 +62,9 @@ onMount(async () => {
   const path = await Interface.askOpenFile();
   if (!path) return close();
 
-  const subs = await Interface.parseSubtitleSourceInteractive(path, true);
-  if (!subs) return close();
+  const parsed = await Interface.parseSubtitleSourceInteractive(path, true);
+  if (!parsed?.subs) return close();
+  const subs = parsed.subs;
 
   const styleB = await chooseStyle(subs, $_('comparedialog.choose-style-new'));
   if (!styleB) return;
@@ -101,7 +102,7 @@ async function exportFile() {
   const string = Format.SRT.write(constructOutput(data))
     .strategy(LinearFormatCombineStrategy.KeepOrder)
     .toString();
-  return await Source.exportTo(path, string);
+  return await Source.exportTo(path, string, Source.subs.compatibilityMode);
 }
 
 async function exportReport() {
@@ -113,7 +114,7 @@ async function exportReport() {
   // Debug.warn('2');
 
   // return await Source.exportTo((await documentDir()) + '/report.html', constructHTMLReport(data));
-  return await Source.exportTo(path, constructHTMLReport(data, { dontCompareTimes }));
+  return await Source.exportTo(path, constructHTMLReport(data, { dontCompareTimes }), null);
 }
 </script>
 
@@ -299,17 +300,18 @@ async function exportReport() {
 
 </DialogBase>
 
-<style>
+<style lang='scss'>
+@use "../../util.scss" as *;
   .diff {
-    color: red;
+    @include error-text;
   }
 
   .added {
-    color: green;
+    @include success-text;
   }
 
   .changed {
-    color: blue;
+    @include info-text;
   }
 
   button.right {

@@ -9,7 +9,7 @@ import StyleEdit from '../StyleEdit.svelte';
 
 import { EventHost } from '@the_dissidents/svelte-ui';
 import { Playback } from '../frontend/Playback';
-import { ChangeType, Source } from '../frontend/Source';
+import { ChangeType, Source } from '../frontend/Source.svelte';
 
 import { onDestroy } from 'svelte';
 import { flip } from 'svelte/animate';
@@ -210,6 +210,13 @@ async function adjustFramerate() {
       <button disabled={!metadata.framerate} onclick={adjustFramerate} bind:this={adjustButton}>
         {$_('ppty.adjust-framerate')}
       </button>
+    </ConfigRow>
+
+    <ConfigRow name={$_('ppty.playback-offset')}>
+      <NumberInput bind:value={metadata.playbackOffset}
+        step='any' style='max-width: 12ch'
+        onchange={markMetadataChange}/>
+      <Tooltip text={$_('ppty.playback-offset-d')} />
     </ConfigRow>
 
     <ConfigRow name={$_('ppty.scaling')}>

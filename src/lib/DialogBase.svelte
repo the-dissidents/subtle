@@ -128,39 +128,11 @@ export function close(btn: string) {
 </dialog>
 
 <style lang='scss'>
-  @media (prefers-color-scheme: light) {
-    dialog {
-      box-shadow: 0 0 10px gray;
-    }
-    dialog::backdrop {
-      background: rgba(0, 0, 0, 0.3);
-    }
-    .shadow {
-      box-shadow: 0px 10px 10px 10px #555;
-    }
-    footer {
-      background-color: var(--uchu-yin-2);
-    }
-  }
-
-  @media (prefers-color-scheme: dark) {
-    dialog {
-      box-shadow: 0 0 10px black;
-      background-color: var(--uchu-yin-9);
-      color: var(--uchu-yang);
-    }
-    dialog::backdrop {
-      background: rgba(0, 0, 0, 0.3);
-    }
-    .shadow {
-      box-shadow: 0px 10px 10px 10px #ccc;
-    }
-    footer {
-      background-color: var(--uchu-yin-8);
-    }
-  }
-
+@use "../util.scss" as *;
   dialog {
+    @include colorvars(background-color, page-background);
+    @include colorvars(color, text);
+    @include colors(box-shadow, 0 0 10px v(shadow-light), 0 0 10px v(shadow-dark));
     border-radius: 0.3em;
     border: none;
     margin: 0;
@@ -169,6 +141,9 @@ export function close(btn: string) {
     /* transform: translate(-50%, -50%); */
     z-index: 100;
     max-height: 80vh;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.3);
   }
   dialog[open] {
     animation: zoom 0.2s ease-out;
@@ -187,9 +162,6 @@ export function close(btn: string) {
   dialog > div {
     max-height: 80vh;
   }
-  header {
-    padding: 1em 1.5em 1px;
-  }
   dialog .body {
     padding: 0 1.5em 1em;
     box-sizing: border-box;
@@ -198,9 +170,16 @@ export function close(btn: string) {
     display: flex;
     flex-direction: column;
   }
+  header {
+    padding: 1em 1.5em 1px;
+  }
   footer {
+    @include colors(background-color, v(uchu-yin-2), v(uchu-yin-8));
     padding: 1em 1.5em 1em;
     text-align: right;
+  }
+  .shadow {
+    @include colors(box-shadow, 0 10px 10px 10px v(shadow-light), 0 10px 10px 10px v(shadow-dark));
   }
   .submit {
     padding: 4px 6px;

@@ -7,8 +7,9 @@ import * as fs from "@tauri-apps/plugin-fs";
 
 import { Subtitles } from "../core/Subtitles.svelte";
 import { Format } from "../core/formats/SimpleFormats";
+import type { CompatibilityEncodingId } from "../core/Compatibility";
 
-import { ChangeType, Source } from "./Source";
+import { ChangeType, Source } from "./Source.svelte";
 import { Selection } from "./Editing";
 import { Frontend, guardAsync } from "./Frontend";
 import { Playback } from "./Playback";
@@ -68,12 +69,15 @@ async function decodeTextFile(path: string, file: Uint8Array) {
     const decode = await MAPI.detectOrDecodeFile(path);
     if (decode !== null) {
         const decoded = await MAPI.decodeFile(path, null);
-        return Basic.normalizeNewlines(decoded);
+        return { text: Basic.normalizeNewlines(decoded), compatibilityMode: null };
     } else {
         const result = (await import('chardet')).analyse(file);
         const out = await openDialog(Dialog.encoding, path, file, result);
         if (!out) return null;
-        return Basic.normalizeNewlines(out.decoded);
+        return {
+            text: Basic.normalizeNewlines(out.decoded),
+            compatibilityMode: out.compatibilityMode,
+        };
     }
 }
 
@@ -91,30 +95,38 @@ export const Interface = {
         return guardAsync(async () => {
             if (STLSubtitles.detect(bytes)) {
                 const parser = STLSubtitles.parse(bytes);
-                return await ImportFormatDialogs.STL(parser, skippable);
+                return {
+                    subs: await ImportFormatDialogs.STL(parser, skippable),
+                    compatibilityMode: null,
+                };
             }
             if (isZstd(bytes)) {
                 const text = await MAPI.readSubz(path);
                 const parser = JSONSubtitles.parse(text);
-                return await ImportFormatDialogs.JSON(parser, skippable);
+                return {
+                    subs: await ImportFormatDialogs.JSON(parser, skippable),
+                    compatibilityMode: null,
+                };
             }
 
-            const text = await decodeTextFile(path, bytes);
-            if (!text) return null;
+            const decoded = await decodeTextFile(path, bytes);
+            if (!decoded) return null;
+            const text = decoded.text;
 
+            let subs: Subtitles | null;
             if (JSONSubtitles.detect(text)) {
                 const parser = JSONSubtitles.parse(text);
-                return await ImportFormatDialogs.JSON(parser, skippable);
-            }
-            if (ASSSubtitles.detect(text)) {
+                subs = await ImportFormatDialogs.JSON(parser, skippable);
+            } else if (ASSSubtitles.detect(text)) {
                 const parser = ASSSubtitles.parse(text);
-                return await ImportFormatDialogs.ASS(parser, skippable);
-            }
-            if (SRTSubtitles.detect(text) !== false) {
+                subs = await ImportFormatDialogs.ASS(parser, skippable);
+            } else if (SRTSubtitles.detect(text) !== false) {
                 const parser = SRTSubtitles.parse(text);
-                return await ImportFormatDialogs.SRT(parser, skippable);
+                subs = await ImportFormatDialogs.SRT(parser, skippable);
+            } else {
+                throw Error();
             }
-            throw Error();
+            return { subs, compatibilityMode: decoded.compatibilityMode };
         }, $_('msg.failed-to-parse-as-subtitles-path', {values: {path}}), null);
     },
 
@@ -127,8 +139,10 @@ export const Interface = {
     async openFile(file: string) {
         const name = await path.basename(file);
         await Debug.debug('parsing file', name);
-        const newSubs = await this.parseSubtitleSourceInteractive(file);
-        if (!newSubs) return;
+        const parsed = await this.parseSubtitleSourceInteractive(file);
+        if (!parsed?.subs) return;
+        const { subs: newSubs, compatibilityMode } = parsed;
+        if (compatibilityMode) newSubs.compatibilityMode = compatibilityMode;
 
         const previouslyIsEmpty = Source.fileIsEmpty;
         await Debug.debug('opening document');
@@ -158,17 +172,22 @@ export const Interface = {
     },
 
     async importFile(path: string) {
-        const newSubs = await this.parseSubtitleSourceInteractive(path);
-        if (!newSubs) {
+        const parsed = await this.parseSubtitleSourceInteractive(path);
+        if (!parsed?.subs) {
             Frontend.setStatus(
                 $_('msg.failed-to-parse-as-subtitles-path', {values: {path}}), 'error');
             return;
         }
+        const newSubs = parsed.subs;
         const options = await openDialog(
             Dialog.importOptions, newSubs.migrated != 'text', newSubs);
         if (!options) return;
 
         const entries = SubtitleUtil.merge(Source.subs, newSubs, options);
+        // The compatibility mode comes from the encoding dialog, not from the imported
+        // document, so it applies to the document we are importing into.
+        if (parsed.compatibilityMode)
+            Source.subs.compatibilityMode = parsed.compatibilityMode;
         if (entries.length > 0) {
             await Selection.set(entries);
         }
@@ -176,11 +195,12 @@ export const Interface = {
         Frontend.setStatus($_('msg.imported'));
     },
 
-    async askExportFile(ext: string, func: (s: Subtitles) => string) {
+    async askExportFile(ext: string, func: (s: Subtitles) => string,
+                        encoding: CompatibilityEncodingId | null) {
         const selected = await dialog.save({
             filters: [{name: $_('filter.subtitle-file'), extensions: [ext]}]});
         if (typeof selected != 'string') return;
-        await Source.exportTo(selected, func(Source.subs));
+        await Source.exportTo(selected, func(Source.subs), encoding);
     },
 
     async askOpenFile() {
@@ -337,7 +357,8 @@ export const InterfaceCommands = {
         call: async () => {
             const result = await openDialog(Dialog.exportText);
             if (!result) return;
-            await Interface.askExportFile(result.ext, () => result.content);
+            await Interface.askExportFile(result.ext, () => result.content,
+                result.compatibilityMode);
         }
     }),
     exportMenu: new UICommand(() => $_('category.document'),

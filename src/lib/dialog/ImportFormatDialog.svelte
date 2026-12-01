@@ -143,6 +143,7 @@ async function parse() {
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   .left {
     min-width: 15em;
   }
@@ -163,31 +164,27 @@ async function parse() {
       margin: 5px 0px;
       font-weight: bold;
     }
-    & > li.info {
+    & > li.info, & > li.info-group {
       font-weight: normal;
-      padding-left: 2em;
       font-size: 90%;
-      color: gray;
+      @include muted;
       line-height: 1.5;
       text-align: justify;
+    }
+    & > li.info {
+      padding-left: 2em;
     }
     & > li.info-group {
-      font-weight: normal;
-      padding: 0 0.2em 0 0.2em;
-      font-size: 90%;
-      color: gray;
-      line-height: 1.5;
-      text-align: justify;
+      padding: 0 0.2em;
     }
-  }
-
-  ul.ass-import-warnings ul {
-    padding: 3px 0 0 3em;
-    list-style-type: circle;
-    font-weight: normal;
-    & > li {
-      padding: 2px 0 0 0;
-      font-size: 95%;
+    ul {
+      padding: 3px 0 0 3em;
+      list-style-type: circle;
+      font-weight: normal;
+      & > li {
+        padding: 2px 0 0 0;
+        font-size: 95%;
+      }
     }
   }
 
@@ -197,13 +194,13 @@ async function parse() {
 
   :global(.ass-import-warnings .lucide) {
     display: inline;
-    color: red;
+    @include error-text;
     vertical-align: text-bottom;
     max-height: 1.2em;
     stroke-width: 1.5px;
   }
 
   :global(.ass-import-warnings .ok .lucide) {
-    color: green;
+    @include success-text;
   }
 </style>

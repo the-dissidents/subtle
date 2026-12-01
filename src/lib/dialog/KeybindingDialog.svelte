@@ -176,27 +176,9 @@ locale.subscribe(() => refresh = !refresh);
 </DialogBase>
 
 <style lang='scss'>
-  @media (prefers-color-scheme: light) {
-    .error {
-      background-color: lightcoral;
-    }
-    .rowhead {
-      border-top: 1px solid var(--uchu-yin-3);
-    }
-    span.separator {
-      color: var(--uchu-yin-5);
-    }
-  }
-  @media (prefers-color-scheme: dark) {
-    .error {
-      background-color: var(--uchu-red-9);
-    }
-    .rowhead {
-      border-top: 1px solid var(--uchu-yin-7);
-    }
-    span.separator {
-      color: var(--uchu-yin-4);
-    }
+@use "../../util.scss" as *;
+  .error {
+    @include error-background;
   }
   table {
     font-size: 0.9rem;
@@ -216,6 +198,7 @@ locale.subscribe(() => refresh = !refresh);
     }
   }
   .rowhead {
+    @include separator(border-top);
     vertical-align: top;
   }
   td.ctx {
@@ -227,7 +210,7 @@ locale.subscribe(() => refresh = !refresh);
     box-shadow: none;
   }
   kbd {
-    font-family: var(--monospaceFontFamily);
+    font-family: v(monospaceFontFamily);
   }
   .add {
     box-shadow: none;
@@ -237,6 +220,7 @@ locale.subscribe(() => refresh = !refresh);
     justify-items: start;
   }
   span.separator {
+    @include muted;
     padding: 0 3px 0 3px;
   }
 </style>

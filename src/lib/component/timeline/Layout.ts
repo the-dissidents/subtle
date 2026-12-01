@@ -1,7 +1,7 @@
 import { MMedia } from "../../API";
 import { CanvasManager } from "../../CanvasManager";
 import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
-import { ChangeType, Source } from "../../frontend/Source";
+import { ChangeType, Source } from "../../frontend/Source.svelte";
 import { Debug } from "../../Debug";
 import { Playback } from "../../frontend/Playback";
 import { DebugConfig, InterfaceConfig } from "../../config/Groups";
@@ -10,10 +10,11 @@ import { EventHost } from "@the_dissidents/svelte-ui";
 import { MediaSampler } from "./MediaSampler";
 import { TimelineHandle } from "./Input.svelte";
 import { get } from "svelte/store";
-import { RichText } from "../../core/RichText";
+import { RichText, type RichText as RichTextValue } from "../../core/RichText";
 
 const PRELOAD_MARGIN = 10;
 const CURSOR_SAFE_AREA_RIGHT_MARGIN = 50;
+const PLAYBACK_WAVEFORM_RENDER_INTERVAL_MS = 300;
 
 export type Box = {
   x: number, y: number,
@@ -30,8 +31,31 @@ export class TimelineLayout {
   requestedSampler = false;
   requestedLayout = false;
   #samplerMedia: MMedia | undefined;
+  #waveformRevision = 0;
+  #tracksRevision = 0;
 
   onLayout = new EventHost();
+
+  get waveformRevision() {
+    return this.#waveformRevision;
+  }
+
+  get tracksRevision() {
+    return this.#tracksRevision;
+  }
+
+  invalidateWaveform() {
+    this.#waveformRevision++;
+  }
+
+  invalidateTracks() {
+    this.#tracksRevision++;
+  }
+
+  invalidateStatic() {
+    this.#waveformRevision++;
+    this.#tracksRevision++;
+  }
 
   /** pixels per second */
   #scale = 1;
@@ -46,18 +70,67 @@ export class TimelineLayout {
   #prefixMaxEnd: number[] = [];
   #cachedMaxEnd = 0;
   #entriesIndexDirty = true;
+  #richTextCache = new WeakMap<object, string>();
   #samplerTimer: ReturnType<typeof setTimeout> | null = null;
+  #waveformProgressTimer: ReturnType<typeof setTimeout> | null = null;
+  #lastWaveformProgressRender = 0;
+
+  #richTextToString(text: RichTextValue): string {
+    if (typeof text === 'string') return text;
+    let cached = this.#richTextCache.get(text);
+    if (cached === undefined) {
+      cached = RichText.toString(text);
+      this.#richTextCache.set(text, cached);
+    }
+    return cached;
+  }
+
+  #clearWaveformProgressTimer() {
+    if (this.#waveformProgressTimer !== null) {
+      clearTimeout(this.#waveformProgressTimer);
+      this.#waveformProgressTimer = null;
+    }
+  }
+
+  #scheduleWaveformProgressRender() {
+    const minInterval = Playback.isPlaying ? PLAYBACK_WAVEFORM_RENDER_INTERVAL_MS : 0;
+    const now = performance.now();
+    const elapsed = now - this.#lastWaveformProgressRender;
+    if (minInterval === 0 || elapsed >= minInterval) {
+      this.#clearWaveformProgressTimer();
+      this.#lastWaveformProgressRender = now;
+      this.invalidateWaveform();
+      this.manager.requestRender();
+      return;
+    }
+    if (this.#waveformProgressTimer === null) {
+      this.#waveformProgressTimer = setTimeout(() => {
+        this.#waveformProgressTimer = null;
+        this.#lastWaveformProgressRender = performance.now();
+        this.invalidateWaveform();
+        this.manager.requestRender();
+      }, minInterval - elapsed);
+    }
+  }
 
   async #makeSampler(audio: number) {
     Debug.assert(this.#samplerMedia !== undefined);
     const sampler = await MediaSampler.open(
       this.#samplerMedia, audio,
       TimelineConfig.data.waveformResolution);
-    sampler.onProgress = () => this.manager.requestRender();
+    sampler.onProgress = () => {
+      this.#scheduleWaveformProgressRender();
+    };
     sampler.onComplete = () => {
+      this.#clearWaveformProgressTimer();
+      this.#lastWaveformProgressRender = performance.now();
+      this.invalidateWaveform();
       this.requestedSampler = true;
       this.scheduleSampler(0);
+      this.manager.requestRender();
     };
+    this.#clearWaveformProgressTimer();
+    this.invalidateWaveform();
     this.requestedSampler = true;
     this.manager.requestRender();
     return sampler;
@@ -86,6 +159,7 @@ export class TimelineLayout {
 
     Playback.onLoaded.bind(this, () => {
       // Playback.setPosition(0);
+      this.invalidateStatic();
       this.requestedSampler = true;
       this.manager.requestRender();
     })
@@ -95,9 +169,11 @@ export class TimelineLayout {
         return Debug.early();
       Debug.assert(this.#samplerMedia !== undefined && !this.#samplerMedia.isClosed);
       await Debug.info('closing timeline');
+      this.#clearWaveformProgressTimer();
       await Playback.sampler.close();
       this.#samplerMedia = undefined;
       Playback.sampler = null;
+      this.invalidateStatic();
       await Playback.setPosition(0);
       this.manager.requestRender();
       await Debug.info('closed timeline');
@@ -134,17 +210,21 @@ export class TimelineLayout {
         this.#entriesIndexDirty = true;
       if (type == ChangeType.Times || type == ChangeType.General)
         await this.#updateContentArea();
-      if (type != ChangeType.Metadata)
+      if (type != ChangeType.Metadata) {
+        this.invalidateTracks();
         this.manager.requestRender();
+      }
     });
 
     Source.onSubtitleViewChanged.bind(this, () => {
+        this.invalidateTracks();
         this.manager.requestRender();
     });
 
     Source.onSubtitleObjectReload.bind(this, (newFile) => {
       this.requestedLayout = true;
       this.#entriesIndexDirty = true;
+      this.invalidateTracks();
       this.manager.requestRender();
 
       const state = Source.subs.metadata.uiState;
@@ -189,15 +269,13 @@ export class TimelineLayout {
 
   get maxPosition() {
     if (Playback.loaded && Playback.player !== null)
-      return Playback.player.endTime + 20;
+      return Playback.endTime + 20;
     this.#ensureEntryIndex();
     return this.#cachedMaxEnd + 20;
   }
 
   get minPosition() {
-    return Playback.player !== null
-      ? Playback.player.startTime
-      : 0;
+    return Playback.startTime;
   }
 
   get positionSpan() {
@@ -234,6 +312,24 @@ export class TimelineLayout {
     seconds = Math.max(seconds, this.minPosition);
     seconds = Math.min(seconds, this.maxPosition - this.width / this.scale);
     await this.manager.setScroll({x: seconds * this.scale});
+    this.manager.requestRender();
+    this.requestedSampler = true;
+  }
+
+  async setScaleAndOffset(v: number, seconds: number) {
+    Debug.assert(v > 0);
+    v = Math.max(v, this.width / this.positionSpan, 0.15);
+    v = Math.min(v, 500);
+
+    if (v !== this.#scale) {
+      this.#scale = v;
+      await this.#updateContentArea();
+    }
+
+    if (seconds < 0) seconds = 0;
+    seconds = Math.max(seconds, this.minPosition);
+    seconds = Math.min(seconds, this.maxPosition - this.width / this.#scale);
+    await this.manager.setScroll({ x: seconds * this.#scale });
     this.manager.requestRender();
     this.requestedSampler = true;
   }
@@ -290,7 +386,7 @@ export class TimelineLayout {
       if (i === undefined) continue;
       const y = this.entryHeight * i
         + TimelineLayout.HEADER_HEIGHT + TimelineLayout.TRACKS_PADDING;
-      result.push({x, y, w, h: this.entryHeight, text: RichText.toString(text), style});
+      result.push({x, y, w, h: this.entryHeight, text: this.#richTextToString(text), style});
     }
     return result;
   }
@@ -359,6 +455,7 @@ export class TimelineLayout {
       Math.max(30, ...this.#shownStyles.map((x) => ctx.measureText(x.name).width))
       + TimelineLayout.LEFT_COLUMN_MARGIN * 2;
 
+    this.invalidateTracks();
     this.manager.requestRender();
     await this.#updateContentArea();
     this.onLayout.dispatch();
@@ -396,8 +493,9 @@ export class TimelineLayout {
     if (!Playback.sampler) return;
     const s = Playback.sampler;
 
-    const left = this.offset;
-    const right = this.offset + this.width / this.scale;
+    // The sampler works in media time, while the timeline is in subtitle time.
+    const left = this.offset + Playback.offset;
+    const right = this.offset + this.width / this.scale + Playback.offset;
     if (s.isSampling) {
       if (s.sampleProgress + PRELOAD_MARGIN < left) {
         void Debug.trace('cancelling', s.sampleProgress);

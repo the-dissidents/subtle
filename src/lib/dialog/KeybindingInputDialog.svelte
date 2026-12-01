@@ -136,29 +136,17 @@ function check() {
 </DialogBase>
 
 <style lang='scss'>
-@media (prefers-color-scheme: light) {
-  .error {
-    background-color: lightcoral;
-  }
-  .errortext {
-    color: brown;
-  }
+@use "../../util.scss" as *;
+.error {
+  @include error-background;
 }
-@media (prefers-color-scheme: dark) {
-  .error {
-    background-color: var(--uchu-red-9);
-  }
-  .errortext {
-    color: var(--uchu-red-4);
-  }
+.errortext {
+  @include error-text;
+  white-space: pre-wrap;
 }
 
 .keybinding {
   font-size: 1rem;
   padding: 5px;
-}
-
-.errortext {
-  white-space: pre-wrap;
 }
 </style>

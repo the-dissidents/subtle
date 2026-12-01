@@ -3,13 +3,18 @@ import type { AnalyseResult, EncodingName } from 'chardet';
 import { Debug } from "../Debug";
 import { MAPI } from '../API';
 import DialogBase from '../DialogBase.svelte';
+import { COMPATIBILITY_ENCODINGS, compatibilityEncodingOf, type CompatibilityEncodingId } from '../core/Compatibility';
 
 import { onMount } from 'svelte';
 import { _ } from 'svelte-i18n';
 
 interface Props {
   args: [path: string, source: Uint8Array, result: AnalyseResult],
-  close: (ret: {decoded: string, encoding: EncodingName} | null) => void
+  close: (ret: {
+    decoded: string,
+    encoding: EncodingName,
+    compatibilityMode: CompatibilityEncodingId | null
+  } | null) => void
 }
 
 let { args, close }: Props = $props();
@@ -30,7 +35,8 @@ onMount(async () => {
 
   close({
     encoding: selectedEncoding,
-    decoded: await MAPI.decodeFile(path, selectedEncoding)
+    decoded: await MAPI.decodeFile(path, selectedEncoding),
+    compatibilityMode: enableCompatibility ? compatibilityEncoding : null,
   });
 });
 
@@ -38,6 +44,11 @@ let selectedEncoding: EncodingName | undefined = $state();
 let okDisabled = $state(false);
 let preview = $state('');
 let candidates: AnalyseResult | undefined = $state();
+
+let enableCompatibility = $state(false);
+/** The compatibility encoding the current selection corresponds to, if any. */
+let compatibilityEncoding = $derived(
+  selectedEncoding ? compatibilityEncodingOf(selectedEncoding) : null);
 
 async function makePreview() {
   if (selectedEncoding && source) {
@@ -107,10 +118,22 @@ async function makePreview() {
     </table>
     <textarea class="flexgrow" readonly>{preview}</textarea>
   </div>
+  {#if compatibilityEncoding}
+    <label class="compat">
+      <input type="checkbox" bind:checked={enableCompatibility} />
+      {$_('encodingdialog.enable-compatibility',
+        {values: {encoding: COMPATIBILITY_ENCODINGS[compatibilityEncoding]}})}
+    </label>
+    {#if enableCompatibility}
+      <p class="note">{$_('encodingdialog.enable-compatibility-d',
+        {values: {encoding: COMPATIBILITY_ENCODINGS[compatibilityEncoding]}})}</p>
+    {/if}
+  {/if}
   <p>{$_('encodingdialog.conclusion')}</p>
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   h4 {
     font-size: 100%;
     font-weight: bold;
@@ -127,12 +150,21 @@ async function makePreview() {
     font-weight: bold;
   }
   .unimportant {
-    color: gray;
+    @include muted;
   }
   .right {
     text-align: right;
   }
   .middle {
     padding-right: 10px;
+  }
+  .compat {
+    display: block;
+    margin-top: 0.75em;
+  }
+  .note {
+    @include muted;
+    font-size: 90%;
+    margin: 0.25em 0 0;
   }
 </style>

@@ -3,13 +3,14 @@ import { InterfaceConfig, MainConfig } from "../../config/Groups";
 import { Filter, Metrics, type SimpleMetricFilter } from "../../core/Filter";
 import type { SubtitleEntry, SubtitleStyle } from "../../core/Subtitles.svelte";
 import { Debug } from "../../Debug";
-import { ChangeType, Source } from "../../frontend/Source";
+import { ChangeType, Source } from "../../frontend/Source.svelte";
 import { TableConfig } from "./Config";
 import { _ } from "svelte-i18n";
 import { applyStyle, layoutText, toCSSStyle, WrapStyle, type EvaluatedStyle, type Line } from "../../details/TextLayout";
 import { RichText } from "../../core/RichText";
 import type { Diagnostic } from "../../linter/Common";
-import { CompiledLintProfile } from "../../core/LintProfile";
+import { CompiledLintProfile, CompoundLinter } from "../../core/LintProfile";
+import { Compatibility } from "../../frontend/Compatibility.svelte";
 
 export type Column = {
     metric: keyof typeof Metrics,
@@ -134,8 +135,12 @@ export class TableLayout {
             height: number;
         }>();
 
+        const compatLinter = Compatibility.getLinter();
         const linters = new Map(Source.subs.styles.map((x) =>
-            [x, x.lintProfile ? new CompiledLintProfile(x.lintProfile) : undefined] as const));
+            [x, new CompoundLinter([
+                x.lintProfile ? new CompiledLintProfile(x.lintProfile) : undefined,
+                compatLinter,
+            ])] as const));
 
         this.totalLines = 0;
         Source.subs.entries.forEach((entry, i) => {

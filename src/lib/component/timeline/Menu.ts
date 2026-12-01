@@ -32,9 +32,11 @@ export async function contextMenu() {
                 BasicCommands.replaceChannel.toMenuItem(),
                 BasicCommands.exchangeChannel.toMenuItem(),
                 BasicCommands.mergeChannel.toMenuItem(),
-                BasicCommands.removeChannel.toMenuItem(),
+                { item: 'Separator' },
                 BasicCommands.removeNewlines.toMenuItem(),
                 BasicCommands.removeBlankChannels.toMenuItem(),
+                { item: 'Separator' },
+                BasicCommands.removeChannel.toMenuItem(),
             ]
         },
         { item: 'Separator' },

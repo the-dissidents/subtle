@@ -3,14 +3,17 @@ import type { ResolvedFontFace } from '../bindings/ResolvedFontFace';
 import type { SubsetResult } from '../bindings/SubsetResult';
 import { type SubtitleStyle } from '../core/Subtitles.svelte';
 import { ASSWriter } from '../core/formats/ASS.svelte';
-import { Source } from '../frontend/Source';
+import { type CompatibilityEncodingId } from '../core/Compatibility';
+import { Source } from '../frontend/Source.svelte';
 import { Interface } from '../frontend/Interface';
+import { Compatibility } from '../frontend/Compatibility.svelte';
 
 import { Fonts } from '../Fonts';
 import { MAPI } from '../API';
 import { Debug } from '../Debug';
 
 import DialogBase from '../DialogBase.svelte';
+import ExportCompatibilityOptions from './ExportCompatibilityOptions.svelte';
 import { Tooltip } from '@the_dissidents/svelte-ui';
 
 import { CircleAlertIcon, CircleCheckIcon, CircleQuestionMarkIcon, CircleXIcon, InfoIcon, MessageSquareMoreIcon,  } from '@lucide/svelte';
@@ -58,7 +61,8 @@ onMount(async () => {
   if (btn !== 'ok')
     return close();
 
-  const writer = new ASSWriter(Source.subs);
+  const writer = new ASSWriter(Source.subs)
+    .useStyles(styles.filter((x) => x.use && x.count > 0).map((x) => x.style));
   for (const [name, setting] of fonts)
     if (setting.used && setting.subset.type == 'ok')
       writer.embeddFontData(
@@ -66,7 +70,7 @@ onMount(async () => {
         setting.subset.result.encoded
       );
 
-  await Interface.askExportFile('ass', () => writer.toString());
+  await Interface.askExportFile('ass', () => writer.toString(), encoding);
   close();
 });
 
@@ -91,6 +95,18 @@ type SubsetState = {
 
 let styles: {style: SubtitleStyle, count: number, use: boolean}[] = $state([]);
 const fonts = new SvelteMap<string, FontSetting>();
+
+let encoding = $state<CompatibilityEncodingId | null>(Source.subs.compatibilityMode);
+
+/**
+ * The text that the export will produce (font embedding only adds ASCII attachment
+ * lines), so that the compatibility check sees exactly the same characters.
+ */
+const exportText = $derived(new ASSWriter(Source.subs)
+  .useStyles(styles.filter((x) => x.use && x.count > 0).map((x) => x.style))
+  .toString());
+const check = $derived(Compatibility.checkText(encoding, exportText));
+const blocked = $derived(check.state == 'loading' || check.state == 'unsupported');
 
 function update() {
   for (const [_, s] of fonts)
@@ -135,7 +151,16 @@ async function handleSubsetButton(setting: FontSetting) {
 
 </script>
 
-<DialogBase bind:this={inner} maxWidth="50em">
+<DialogBase bind:this={inner} maxWidth="50em"
+  buttons={[{
+    name: 'cancel',
+    localizedName: () => $_('cancel')
+  }, {
+    name: 'ok',
+    localizedName: () => $_('ok'),
+    disabled: () => blocked
+  }]}
+>
   {#snippet header()}
     <h4>{$_('exportassdialog.header')}</h4>
   {/snippet}
@@ -168,6 +193,8 @@ async function handleSubsetButton(setting: FontSetting) {
       <p style="font-size: 90%; margin: 5px;">
         {$_('exportassdialog.format-d')}
       </p>
+
+      <ExportCompatibilityOptions bind:encoding {check} />
     </div>
 
     <div class='vlayout rightpane'>
@@ -304,6 +331,7 @@ async function handleSubsetButton(setting: FontSetting) {
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   .stylename {
     min-width: 100px;
   }
@@ -337,7 +365,7 @@ async function handleSubsetButton(setting: FontSetting) {
         font-weight: normal;
         padding: 0 0.2em 0 0.2em;
         font-size: 90%;
-        color: gray;
+        @include muted;
         line-height: 1.5;
         text-align: justify;
       }
@@ -355,16 +383,16 @@ async function handleSubsetButton(setting: FontSetting) {
 
     :global(.lucide) {
       display: inline;
-      color: var(--uchu-orange-6);
+      @include warning-text;
       vertical-align: text-bottom;
       max-height: 1.2em;
       stroke-width: 1.5px;
     }
     :global(.error .lucide) {
-      color: red;
+      @include error-text;
     }
     :global(.ok .lucide) {
-      color: green;
+      @include success-text;
     }
   }
 </style>

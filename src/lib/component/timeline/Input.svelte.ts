@@ -6,7 +6,7 @@ import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
 import { InputConfig } from "../../config/Groups";
 
 import type { TranslatedWheelEvent } from "../../frontend/Frontend";
-import { Source, ChangeCause } from "../../frontend/Source";
+import { Source, ChangeCause } from "../../frontend/Source.svelte";
 import { Playback } from "../../frontend/Playback";
 import { Editing, Selection, SelectMode } from "../../frontend/Editing";
 import { Memorized } from "../../config/MemorizedValue.svelte";
@@ -181,9 +181,13 @@ export class TimelineInput {
     async #onMouseWheel(tr: TranslatedWheelEvent, e: WheelEvent) {
         if (tr.isZoom) {
             const origPos = this.convertX(e.offsetX);
-            await this.layout.setScale(this.layout.scale / Math.pow(1.03, tr.amount));
-            await this.layout.setOffset(
-                origPos - (e.offsetX - this.layout.leftColumnWidth) / this.layout.scale);
+            const nextScale = Math.min(500, Math.max(
+                this.layout.scale / Math.pow(1.03, tr.amount),
+                this.layout.width / this.layout.positionSpan,
+                0.15
+            ));
+            const nextOffset = origPos - (e.offsetX - this.layout.leftColumnWidth) / nextScale;
+            await this.layout.setScaleAndOffset(nextScale, nextOffset);
         } else {
             const amount =
                 tr.isTrackpad ? tr.amountX :

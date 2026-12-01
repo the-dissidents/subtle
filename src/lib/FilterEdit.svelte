@@ -306,9 +306,11 @@ function createDefaultFilter(metric: string = 'content'): SimpleMetricFilter {
 {/key}
 
 <style lang='scss'>
+@use "../util.scss" as *;
   fieldset {
-    border-radius: 2px;
-    border: 1px solid gray;
+    border-radius: v(border-radius-small);
+    border: 1px solid;
+    @include colorvars(border-color, box-border);
     margin: 3px;
     padding: 3px;
   }
@@ -325,7 +327,7 @@ function createDefaultFilter(metric: string = 'content'): SimpleMetricFilter {
     overflow: hidden;
     font-size: 0.85rem;
     &::before, &::after {
-      background-color: gray;
+      @include colorvars(background-color, separator);
       content: "";
       display: inline-block;
       height: 1px;

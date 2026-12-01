@@ -1,4 +1,4 @@
-export type DiagnosticType = 'punctuation' | 'format' | 'spelling';
+export type DiagnosticType = 'punctuation' | 'format' | 'spelling' | 'encoding';
 
 export type Diagnostic = {
     start: number,

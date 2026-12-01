@@ -189,8 +189,9 @@ function fromTransformed() {
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   .pre {
-    font-family: var(--monospaceFontFamily);
+    font-family: v(monospaceFontFamily);
     font-size: 95%;
   }
 </style>
