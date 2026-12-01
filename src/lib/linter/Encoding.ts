@@ -15,6 +15,22 @@ export class UnsupportedCharacterLinter {
         private readonly encodable: ReadonlySet<number> | null
     ) {}
 
+    /**
+     * Distinct characters of `text` that the target encoding cannot represent, with the
+     * number of occurrences of each. Useful for summarizing a whole export at once.
+     */
+    unsupportedCharacters(text: string): Map<string, number> {
+        const result = new Map<string, number>();
+        if (this.encodable === null) return result;
+
+        for (const ch of text) {
+            const code = ch.codePointAt(0)!;
+            if (!this.encodable.has(code))
+                result.set(ch, (result.get(ch) ?? 0) + 1);
+        }
+        return result;
+    }
+
     check(text: string): Diagnostic[] {
         if (this.encodable === null) return [];
 

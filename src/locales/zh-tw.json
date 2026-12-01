@@ -476,7 +476,11 @@
     "working": "正在嵌入……"
   },
   "exportdialog": {
+    "checking-characters": "正在檢查該編碼能夠表示的字元……",
     "combine-strategy": "合併策略",
+    "compatibility-mode": "使用相容模式匯出為",
+    "compatibility-mode-d": "檔案將以此編碼儲存；選擇「無」則以 UTF-8 儲存。",
+    "compatibility-mode-none": "無（UTF-8）",
     "copy-to-clipboard": "複製到剪貼簿",
     "file-format": "檔案格式",
     "format-d": "注意：字幕的一部分樣式資訊（例如字型、字型大小和位置）將會遺失",
@@ -494,6 +498,7 @@
     "srt": "SRT",
     "style": "樣式",
     "tab-delimited": "Tab 分隔文字（可複製進 Excel）",
+    "unsupported-characters": "{encoding} 無法表示以下 {n} 個字元：",
     "usage": "使用量",
     "use-ass": "ASS 格式",
     "use-html": "HTML 格式"
@@ -586,7 +591,8 @@
     "any": "所有",
     "clear": "清除",
     "conflicts": "此快速鍵與以下命令衝突：\n{list}",
-    "context": {},
+    "context": {
+    },
     "contexts": "前後關聯",
     "input-keybinding-for-what": "輸入 {what} 的快速鍵",
     "press-a-key": "請按鍵",
@@ -713,7 +719,6 @@
     "errorbanner-more": "如何回報問題？",
     "errorbanner-open": "開發者工具",
     "experimental": "實驗性功能，某些部分可能無法正常工作",
-    "export-failed-unsupported-characters": "無法以 {encoding} 匯出：有 {n} 個字元無法表示",
     "exported-to-file": "已匯出：{file}",
     "extracting-subtitle-track": "正在提取字幕",
     "failed-to-clean-autosave": "清理自動儲存檔案時出錯",

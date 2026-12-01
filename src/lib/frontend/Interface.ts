@@ -7,6 +7,7 @@ import * as fs from "@tauri-apps/plugin-fs";
 
 import { Subtitles } from "../core/Subtitles.svelte";
 import { Format } from "../core/formats/SimpleFormats";
+import type { CompatibilityEncodingId } from "../core/Compatibility";
 
 import { ChangeType, Source } from "./Source.svelte";
 import { Selection } from "./Editing";
@@ -194,11 +195,12 @@ export const Interface = {
         Frontend.setStatus($_('msg.imported'));
     },
 
-    async askExportFile(ext: string, func: (s: Subtitles) => string) {
+    async askExportFile(ext: string, func: (s: Subtitles) => string,
+                        encoding: CompatibilityEncodingId | null) {
         const selected = await dialog.save({
             filters: [{name: $_('filter.subtitle-file'), extensions: [ext]}]});
         if (typeof selected != 'string') return;
-        await Source.exportTo(selected, func(Source.subs));
+        await Source.exportTo(selected, func(Source.subs), encoding);
     },
 
     async askOpenFile() {
@@ -355,7 +357,8 @@ export const InterfaceCommands = {
         call: async () => {
             const result = await openDialog(Dialog.exportText);
             if (!result) return;
-            await Interface.askExportFile(result.ext, () => result.content);
+            await Interface.askExportFile(result.ext, () => result.content,
+                result.compatibilityMode);
         }
     }),
     exportMenu: new UICommand(() => $_('category.document'),

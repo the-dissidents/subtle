@@ -2,7 +2,7 @@ console.info('Source loading');
 
 import { Debug } from "../Debug";
 import { Subtitles } from "../core/Subtitles.svelte";
-import { COMPATIBILITY_ENCODINGS } from "../core/Compatibility";
+import type { CompatibilityEncodingId } from "../core/Compatibility";
 import { Format } from "../core/formats/SimpleFormats";
 import { InterfaceConfig } from "../config/Groups";
 import { Memorized } from "../config/MemorizedValue.svelte";
@@ -273,21 +273,23 @@ export const Source = {
         this.onUndoBufferChanged.dispatch();
     },
 
-    async exportTo(file: string, text: string, useCompatibility = true) {
+    /**
+     * Writes `text` to `file`. A non-null `encoding` writes the legacy compatibility
+     * encoding instead of UTF-8; the export dialogs verify up front that every character
+     * can be represented, so an 'unmappable' result here means the charset information
+     * went stale between the check and the write.
+     */
+    async exportTo(file: string, text: string,
+                   encoding: CompatibilityEncodingId | null) {
         return guardAsync(async () => {
-            const compat = this.subs.compatibilityMode;
-            if (useCompatibility && compat) {
-                const result = await MAPI.writeFileEncoded(file, text, compat);
+            if (encoding) {
+                const result = await MAPI.writeFileEncoded(file, text, encoding);
                 switch (result.type) {
                     case 'ok':
                         break;
                     case 'unmappable':
-                        Frontend.setStatus(get(_)('msg.export-failed-unsupported-characters', {
-                            values: {
-                                encoding: COMPATIBILITY_ENCODINGS[compat],
-                                n: result.data.length,
-                            }
-                        }), 'error');
+                        await Debug.warn('unmappable characters when exporting:',
+                            result.data);
                         return false;
                     case 'error':
                         throw new Error(result.data);

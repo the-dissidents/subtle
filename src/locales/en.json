@@ -476,7 +476,11 @@
     "working": "Working..."
   },
   "exportdialog": {
+    "checking-characters": "Checking which characters this encoding can represent...",
     "combine-strategy": "combine strategy",
+    "compatibility-mode": "Use compatibility mode for",
+    "compatibility-mode-d": "The file is saved in this encoding. Choosing 'none' saves it as UTF-8.",
+    "compatibility-mode-none": "None (UTF-8)",
     "copy-to-clipboard": "copy to clipboard",
     "file-format": "File format",
     "format-d": "Note: some style information (such as font, font size, and position) will be lost.",
@@ -494,6 +498,7 @@
     "srt": "SRT",
     "style": "Style",
     "tab-delimited": "tab-delimited",
+    "unsupported-characters": "{encoding} cannot represent {n, plural, one{# character} other{# characters}}:",
     "usage": "Usage",
     "use-ass": "ASS-like",
     "use-html": "HTML-like"
@@ -714,7 +719,6 @@
     "errorbanner-more": "How do I report?",
     "errorbanner-open": "Open devtools",
     "experimental": "This is an experimental feature. Some things may not work.",
-    "export-failed-unsupported-characters": "cannot export in {encoding}: {n} character(s) are not supported",
     "exported-to-file": "exported to {file}",
     "extracting-subtitle-track": "extracting subtitles",
     "failed-to-clean-autosave": "Failed to clean autosave files",

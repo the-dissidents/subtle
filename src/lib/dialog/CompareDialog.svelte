@@ -102,7 +102,7 @@ async function exportFile() {
   const string = Format.SRT.write(constructOutput(data))
     .strategy(LinearFormatCombineStrategy.KeepOrder)
     .toString();
-  return await Source.exportTo(path, string);
+  return await Source.exportTo(path, string, Source.subs.compatibilityMode);
 }
 
 async function exportReport() {
@@ -114,7 +114,7 @@ async function exportReport() {
   // Debug.warn('2');
 
   // return await Source.exportTo((await documentDir()) + '/report.html', constructHTMLReport(data));
-  return await Source.exportTo(path, constructHTMLReport(data, { dontCompareTimes }), false);
+  return await Source.exportTo(path, constructHTMLReport(data, { dontCompareTimes }), null);
 }
 </script>
 

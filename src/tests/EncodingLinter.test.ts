@@ -31,3 +31,18 @@ test('does nothing when the encoding supports all Unicode', () => {
     const linter = new UnsupportedCharacterLinter('GB18030', null);
     expect(linter.check('A𠀀镕')).toHaveLength(0);
 });
+
+test('counts distinct unsupported characters', () => {
+    const linter = new UnsupportedCharacterLinter('GB2312', new Set([0x41, 0x4E2D]));
+    const chars = linter.unsupportedCharacters('A中镕镕𠀀');
+
+    expect(chars.get('镕')).toBe(2);
+    expect(chars.get('𠀀')).toBe(1);
+    expect(chars.size).toBe(2);
+    expect(chars.has('A')).toBe(false);
+});
+
+test('reports no unsupported characters when the encoding supports all Unicode', () => {
+    const linter = new UnsupportedCharacterLinter('GB18030', null);
+    expect(linter.unsupportedCharacters('A𠀀镕').size).toBe(0);
+});
