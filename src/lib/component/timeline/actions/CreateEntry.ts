@@ -1,7 +1,7 @@
 import type { SubtitleEntry, SubtitleStyle } from "$lib/core/Subtitles.svelte";
 import { Debug } from "$lib/Debug";
 import { Editing } from "$lib/frontend/Editing";
-import { ChangeType, Source } from "$lib/frontend/Source";
+import { ChangeType, Source } from "$lib/frontend/Source.svelte";
 import { get } from "svelte/store";
 import { TimelineInput } from "../Input.svelte";
 import type { TimelineLayout } from "../Layout";

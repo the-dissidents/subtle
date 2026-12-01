@@ -7,7 +7,7 @@ import { Basic } from "../../Basic";
 import { TimelineConfig } from "./Config";
 import { type TimelineInput } from "./Input.svelte";
 import { hook } from "../../details/Hook.svelte";
-import { Source } from "../../frontend/Source";
+import { Source } from "../../frontend/Source.svelte";
 import { Editing } from "$lib/frontend/Editing";
 
 const HEADER_BACK       = $derived(theme.isDark ? 'hsl(0deg 0% 20%/50%)' : 'hsl(0deg 0% 75%/50%)');

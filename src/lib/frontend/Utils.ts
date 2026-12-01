@@ -4,7 +4,7 @@ import * as dialog from "@tauri-apps/plugin-dialog";
 
 import { SubtitleEntry, type SubtitleStyle } from "../core/Subtitles.svelte";
 import { Editing, Selection, SelectMode } from "./Editing";
-import { ChangeType, Source } from "./Source";
+import { ChangeType, Source } from "./Source.svelte";
 
 import { Debug } from "../Debug";
 import { _, unwrapFunctionStore } from 'svelte-i18n';

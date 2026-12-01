@@ -1,6 +1,6 @@
 <script lang="ts">
 import DialogBase from '../DialogBase.svelte';
-import { Source } from '../frontend/Source';
+import { Source } from '../frontend/Source.svelte';
 import { Selection } from '../frontend/Editing';
 import { RichText } from '../core/RichText';
 import type { SubtitleStyle } from '../core/Subtitles.svelte';

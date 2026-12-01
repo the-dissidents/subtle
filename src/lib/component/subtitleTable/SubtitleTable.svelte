@@ -14,7 +14,7 @@ import { DeleteIcon, PenLineIcon, PlusIcon } from "@lucide/svelte";
 import { onMount } from "svelte";
 import { _, locale } from 'svelte-i18n';
 import MessagePopup from "./MessagePopup.svelte";
-import { Source } from "$lib/frontend/Source";
+import { Source } from "$lib/frontend/Source.svelte";
 
 let canvas = $state<HTMLCanvasElement>();
 let uiFocus = Frontend.uiFocus;

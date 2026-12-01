@@ -7,7 +7,7 @@ import { DialogCommands } from "./frontend/Dialogs";
 import { PlaybackCommands } from "./frontend/Playback";
 import { InterfaceConfig } from "./config/Groups";
 import { platform } from "@tauri-apps/plugin-os";
-import { ChangeType, Source, SourceCommands } from "./frontend/Source";
+import { ChangeType, Source, SourceCommands } from "./frontend/Source.svelte";
 const $_ = unwrapFunctionStore(_);
 
 let appMenu: Menu;

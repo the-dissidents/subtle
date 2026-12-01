@@ -9,7 +9,7 @@ import StyleEdit from '../StyleEdit.svelte';
 
 import { EventHost } from '@the_dissidents/svelte-ui';
 import { Playback } from '../frontend/Playback';
-import { ChangeType, Source } from '../frontend/Source';
+import { ChangeType, Source } from '../frontend/Source.svelte';
 
 import { onDestroy } from 'svelte';
 import { flip } from 'svelte/animate';

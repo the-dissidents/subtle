@@ -11,7 +11,7 @@ import { SubtitleEntry, type SubtitleStyle } from "../core/Subtitles.svelte";
 import { Debug } from "../Debug";
 import { Editing, Selection, SelectMode } from "../frontend/Editing";
 import { Frontend } from "../frontend/Frontend";
-import { ChangeCause, ChangeType, Source } from "../frontend/Source";
+import { ChangeCause, ChangeType, Source } from "../frontend/Source.svelte";
 import { Diagnostic } from "../linter/Common";
 
 import { ConfigRow, ConfigTable } from "@the_dissidents/svelte-ui";

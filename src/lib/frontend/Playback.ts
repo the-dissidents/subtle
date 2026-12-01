@@ -18,7 +18,7 @@ import { SubtitleUtil } from "$lib/core/SubtitleUtil.svelte";
 import { Dialog } from "$lib/dialog";
 import { openDialog } from "$lib/DialogOutlet.svelte";
 import { Selection } from "./Editing";
-import { Source, ChangeType } from "./Source";
+import { Source, ChangeType } from "./Source.svelte";
 import { MMedia } from "$lib/API";
 
 const $_ = unwrapFunctionStore(_);

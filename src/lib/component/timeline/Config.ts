@@ -6,7 +6,7 @@ import { CommandBinding, KeybindingManager } from '../../frontend/Keybinding';
 import { Debug } from '../../Debug';
 import { unbindEvents } from '@the_dissidents/svelte-ui';
 import { Playback } from '../../frontend/Playback';
-import { ChangeType, Source } from '../../frontend/Source';
+import { ChangeType, Source } from '../../frontend/Source.svelte';
 
 import { _, unwrapFunctionStore } from 'svelte-i18n';
 import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";

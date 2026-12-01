@@ -2,7 +2,7 @@ console.info('Editing loading');
 
 import { Basic } from "../Basic";
 import { Debug } from "../Debug";
-import { ChangeCause, ChangeType, Source } from "./Source";
+import { ChangeCause, ChangeType, Source } from "./Source.svelte";
 import { Frontend } from "./Frontend";
 
 import type RichEdit from "../component/richedit/RichEdit.svelte";

@@ -5,7 +5,7 @@ import { COMPATIBILITY_ENCODINGS, CompatibilityEncodingId } from "../core/Compat
 import { Debug } from "../Debug";
 import { UnsupportedCharacterLinter } from "../linter/Encoding";
 
-import { ChangeType, Source } from "./Source";
+import { ChangeType, Source } from "./Source.svelte";
 import { get } from 'svelte/store';
 
 const charsets = new Map<string, ReadonlySet<number> | null>();

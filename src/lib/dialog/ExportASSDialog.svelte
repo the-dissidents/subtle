@@ -3,7 +3,7 @@ import type { ResolvedFontFace } from '../bindings/ResolvedFontFace';
 import type { SubsetResult } from '../bindings/SubsetResult';
 import { type SubtitleStyle } from '../core/Subtitles.svelte';
 import { ASSWriter } from '../core/formats/ASS.svelte';
-import { Source } from '../frontend/Source';
+import { Source } from '../frontend/Source.svelte';
 import { Interface } from '../frontend/Interface';
 
 import { Fonts } from '../Fonts';

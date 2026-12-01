@@ -10,7 +10,7 @@ import { SubtitleStyle, Subtitles } from "./core/Subtitles.svelte";
 import { AlignMode } from "./core/Labels";
 import { SubtitleTools } from "./core/SubtitleUtil.svelte";
 import { Utils } from "./frontend/Utils";
-import { ChangeType, Source } from "./frontend/Source";
+import { ChangeType, Source } from "./frontend/Source.svelte";
 import { WrapStyle } from "./details/TextLayout";
 
 import { ButtonStrip, Collapsible, ConfigRow, ConfigTable, NumberInput, StripRadioItem } from "@the_dissidents/svelte-ui";

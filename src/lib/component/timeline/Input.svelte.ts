@@ -6,7 +6,7 @@ import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
 import { InputConfig } from "../../config/Groups";
 
 import type { TranslatedWheelEvent } from "../../frontend/Frontend";
-import { Source, ChangeCause } from "../../frontend/Source";
+import { Source, ChangeCause } from "../../frontend/Source.svelte";
 import { Playback } from "../../frontend/Playback";
 import { Editing, Selection, SelectMode } from "../../frontend/Editing";
 import { Memorized } from "../../config/MemorizedValue.svelte";

@@ -107,7 +107,7 @@ import { EventHost } from "@the_dissidents/svelte-ui";
 
 import { Editing, Selection, SelectMode } from "../frontend/Editing";
 import { Frontend } from "../frontend/Frontend";
-import { ChangeType, Source } from "../frontend/Source";
+import { ChangeType, Source } from "../frontend/Source.svelte";
 
 import { Memorized } from "../config/MemorizedValue.svelte";
 

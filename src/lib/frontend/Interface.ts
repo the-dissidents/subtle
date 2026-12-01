@@ -8,7 +8,7 @@ import * as fs from "@tauri-apps/plugin-fs";
 import { Subtitles } from "../core/Subtitles.svelte";
 import { Format } from "../core/formats/SimpleFormats";
 
-import { ChangeType, Source } from "./Source";
+import { ChangeType, Source } from "./Source.svelte";
 import { Selection } from "./Editing";
 import { Frontend, guardAsync } from "./Frontend";
 import { Playback } from "./Playback";

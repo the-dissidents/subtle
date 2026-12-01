@@ -1,7 +1,7 @@
 import { MMedia } from "../../API";
 import { CanvasManager } from "../../CanvasManager";
 import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
-import { ChangeType, Source } from "../../frontend/Source";
+import { ChangeType, Source } from "../../frontend/Source.svelte";
 import { Debug } from "../../Debug";
 import { Playback } from "../../frontend/Playback";
 import { DebugConfig, InterfaceConfig } from "../../config/Groups";

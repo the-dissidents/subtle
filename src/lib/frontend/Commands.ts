@@ -3,7 +3,7 @@ import { UICommand, type AnyUICommand } from "./CommandBase";
 import { Debug } from "../Debug";
 import { Editing, KeepInViewMode, Selection, SelectMode } from "./Editing";
 import { Frontend, parseSubtitleSource } from "./Frontend";
-import { Source, ChangeType, ChangeCause } from "./Source";
+import { Source, ChangeType, ChangeCause } from "./Source.svelte";
 import { CommandBinding, KeybindingManager } from "./Keybinding";
 import { Playback } from "./Playback";
 import { Utils } from "./Utils";

@@ -156,8 +156,18 @@ async function pushRecent(file: string) {
     await Memorized.save();
 }
 
+// The document object is replaced wholesale by `openDocument` and `readSnapshot`,
+// so the reference itself must be reactive: readers such as the toolbar read
+// `Source.subs.<field>` in templates and would otherwise stay subscribed to the
+// `$state` fields of a stale `Subtitles` instance forever.
+// `$state.raw` is intentional: the contents are already reactive through the
+// `$state` class fields of `Subtitles`, and a deep proxy would change object
+// identity (`indexOf`, `Map`/`WeakSet` keys) for every reader.
+let subs = $state.raw(new Subtitles());
+
 export const Source = {
-    subs: new Subtitles(),
+    get subs() { return subs; },
+    set subs(value: Subtitles) { subs = value; },
 
     get currentFile() { return readonly(currentFile); },
     get fileChanged() { return derived([currentVersion, savedVersion], ([a, b]) => a != b) },

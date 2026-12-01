@@ -3,7 +3,7 @@ import { SubtitleEntry, type SubtitleStyle } from '../core/Subtitles.svelte';
 import { LinearFormatCombineStrategy, type FormatOption } from '../core/SubtitleUtil.svelte';
 import { Format } from '../core/formats/SimpleFormats';
 
-import { Source } from '../frontend/Source';
+import { Source } from '../frontend/Source.svelte';
 import { Frontend } from '../frontend/Frontend';
 
 import { _ } from 'svelte-i18n';

@@ -1,7 +1,7 @@
 <script lang="ts">
 import { _ } from 'svelte-i18n';
 
-import { ChangeType, Source } from "../../frontend/Source";
+import { ChangeType, Source } from "../../frontend/Source.svelte";
 import { Frontend, focusablePanel } from '../../frontend/Frontend';
 import { Playback } from '../../frontend/Playback';
 import { hook } from '../../details/Hook.svelte';

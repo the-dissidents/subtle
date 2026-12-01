@@ -15,7 +15,7 @@ import { RichText } from '../core/RichText';
 import { Format } from "../core/formats/SimpleFormats";
 import { LinearFormatCombineStrategy } from "../core/SubtitleUtil.svelte";
 import { Interface } from '../frontend/Interface';
-import { Source } from '../frontend/Source';
+import { Source } from '../frontend/Source.svelte';
 import { InputConfig } from "../config/Groups";
 import { constructData, constructHTMLReport, constructOutput, type DataEntry } from "./CompareReport";
   import { Debug } from "$lib/Debug";

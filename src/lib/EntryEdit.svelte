@@ -13,7 +13,7 @@ import { AlignMode, type LabelType } from "./core/Labels";
 import { CompiledLintProfile, CompoundLinter } from './core/LintProfile';
 
 import { Editing, Selection } from './frontend/Editing';
-import { ChangeType, Source } from './frontend/Source';
+import { ChangeType, Source } from './frontend/Source.svelte';
 import { Frontend } from './frontend/Frontend';
 import { Compatibility } from './frontend/Compatibility.svelte';
 

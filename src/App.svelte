@@ -38,7 +38,7 @@ import ReviewToolbox from '$lib/toolbox/ReviewToolbox.svelte';
 import { DialogCommands } from '$lib/frontend/Dialogs';
 import { Interface, InterfaceCommands, MEDIA_EXTENSIONS } from '$lib/frontend/Interface';
 import { Playback, PlaybackCommands } from '$lib/frontend/Playback';
-import { Source, SourceCommands } from '$lib/frontend/Source';
+import { Source, SourceCommands } from '$lib/frontend/Source.svelte';
 import { KeybindingManager } from '$lib/frontend/Keybinding';
 import { Editing, Selection } from '$lib/frontend/Editing';
 import { Compatibility } from '$lib/frontend/Compatibility.svelte';
@@ -228,7 +228,6 @@ onMount(() => {
   if (!popoverSupported) {
     versionBanner.open = true;
   }
-  $inspect(Source.subs.compatibilityMode);
 });
 
 const observer = new PerformanceObserver((list) => {
@@ -384,10 +383,7 @@ observer.observe({ type: 'paint', buffered: true });
                       ...Object.entries(COMPATIBILITY_ENCODINGS).map(([k, v]) => ({
                         text: v,
                         checked: Source.subs.compatibilityMode == k,
-                        action: () => {
-                          Source.subs.compatibilityMode = k as CompatibilityEncodingId;
-                          // Compatibility.update(k as CompatibilityEncodingId);
-                        }
+                        action: () => Compatibility.update(k as CompatibilityEncodingId)
                       })),
                       { item: 'Separator' },
                       ...Source.subs.compatibilityMode ? [{
