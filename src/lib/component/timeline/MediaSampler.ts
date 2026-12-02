@@ -106,10 +106,8 @@ export class MediaSampler {
     #audioReached = -Infinity;
     #videoReached = -Infinity;
 
-    /** Start of a region the previous session failed to fill, and when we may retry it. */
-    #unfilledFrom: number | undefined;
-    #unfilledRetryAt = 0;
-    #unfilledAttempts = 0;
+    /** Regions that recently failed to fill, with per-region backoff cooldowns. */
+    #throttledRegions: { from: number, retryAt: number, attempts: number }[] = [];
 
     #intensity: AggregationTree<Float32Array>;
     #videoIndex: Index;
@@ -186,8 +184,7 @@ export class MediaSampler {
             // the audio stream may have a different length, so anything we
             // inferred about the end of the media is no longer trustworthy
             this.#eofTimestamp = -1;
-            this.#unfilledFrom = undefined;
-            this.#unfilledRetryAt = 0;
+            this.#throttledRegions = [];
         });
     }
 
@@ -224,7 +221,7 @@ export class MediaSampler {
         if (from >= to) return;
         // Quiet early return: a visible gap makes the render loop ask for the
         // same region on every frame, so logging here would be very noisy.
-        if (this.#isRetryThrottled(from)) return;
+        if (this.isRegionThrottled(from)) return;
 
         this.#sampling = true;
         this.#cancelling = false;
@@ -251,29 +248,46 @@ export class MediaSampler {
             // to fill, don't let the render loop immediately ask for it again.
             if (!cancelled && !this.#sessionCovers(from))
                 this.#throttleRetries(from);
-            else
-                this.#unfilledAttempts = 0;
+            else if (!cancelled)
+                this.#clearThrottledRegion(from);
             this.onProgress?.();
         }
     }
 
-    /** Declares `from` as temporarily unfillable, so we don't hammer it. */
-    #throttleRetries(from: number) {
-        if (this.#unfilledFrom !== undefined
-         && Math.abs(from - this.#unfilledFrom) < SAME_REGION_TOLERANCE)
-            this.#unfilledAttempts += 1;
-        else
-            this.#unfilledAttempts = 1;
-        this.#unfilledFrom = from;
-        this.#unfilledRetryAt = performance.now() + Math.min(
-            UNFILLABLE_COOLDOWN_MS * 2 ** (this.#unfilledAttempts - 1),
-            MAX_UNFILLABLE_COOLDOWN_MS);
+    /** Returns true if `time` falls inside a region currently on retry cooldown. */
+    isRegionThrottled(time: number): boolean {
+        const now = performance.now();
+        return this.#throttledRegions.some((r) =>
+            now < r.retryAt && Math.abs(time - r.from) < SAME_REGION_TOLERANCE);
     }
 
-    #isRetryThrottled(from: number) {
-        return this.#unfilledFrom !== undefined
-            && performance.now() < this.#unfilledRetryAt
-            && Math.abs(from - this.#unfilledFrom) < SAME_REGION_TOLERANCE;
+    /** Declares `from` as temporarily unfillable, so we don't hammer it. */
+    #throttleRetries(from: number) {
+        const now = performance.now();
+        const existing = this.#throttledRegions.find((r) =>
+            Math.abs(from - r.from) < SAME_REGION_TOLERANCE);
+        if (existing) {
+            existing.attempts += 1;
+            existing.from = from;
+            existing.retryAt = now + Math.min(
+                UNFILLABLE_COOLDOWN_MS * 2 ** (existing.attempts - 1),
+                MAX_UNFILLABLE_COOLDOWN_MS);
+            return;
+        }
+        if (this.#throttledRegions.length >= 64) {
+            this.#throttledRegions = this.#throttledRegions.filter((r) => now < r.retryAt);
+        }
+        this.#throttledRegions.push({
+            from,
+            attempts: 1,
+            retryAt: now + UNFILLABLE_COOLDOWN_MS,
+        });
+    }
+
+    #clearThrottledRegion(from: number) {
+        if (this.#throttledRegions.length === 0) return;
+        this.#throttledRegions = this.#throttledRegions.filter((r) =>
+            Math.abs(from - r.from) >= SAME_REGION_TOLERANCE);
     }
 
     /** Whether the audio data written during this session covers `time`. */
