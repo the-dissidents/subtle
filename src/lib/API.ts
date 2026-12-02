@@ -304,9 +304,7 @@ export class MMedia {
 
     #readSampleResult(data: ArrayBuffer): SampleResult {
         const view = new BinaryReader(data);
-        const flags = view.readU8();
-        view.readU8();
-        view.readU16();
+        const flags = view.readU32();
 
         const hasAudio = (flags & 1) !== 0;
         const hasVideo = (flags & 2) !== 0;
