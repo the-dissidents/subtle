@@ -141,16 +141,17 @@ export class TimelineRenderer {
 			Math.floor(resolution / this.layout.scale / devicePixelRatio));
 		const step = 2 ** Math.floor(Math.log2(pointsPerPixel));
 
+		const mediaStart = Playback.startTime;
 		const start = Math.max(0, Math.floor(
-			(this.layout.offset - this.layout.minPosition)
+			(this.layout.offset - mediaStart)
 				* resolution / step));
 		const end = Math.ceil(
-			(this.layout.offset - this.layout.minPosition + this.layout.width / this.layout.scale)
+			(this.layout.offset - mediaStart + this.layout.width / this.layout.scale)
 				* resolution / step);
 		const data = tree(step, start, end);
 
 		const width_v = step / resolution * this.layout.scale;
-		const offset = this.layout.leftColumnWidth + this.layout.minPosition * this.layout.scale;
+		const offset = this.layout.leftColumnWidth + mediaStart * this.layout.scale;
 		const drawWidth = Math.max(1 / devicePixelRatio, width_v);
 
 		for (let i = 0; i < data.length; i++) {

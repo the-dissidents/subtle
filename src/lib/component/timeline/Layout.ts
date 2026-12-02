@@ -167,7 +167,7 @@ export class TimelineLayout {
   }
 
   get minPosition() {
-    return Playback.startTime;
+    return Math.max(0, Playback.player?.startTime ?? 0);
   }
 
   get positionSpan() {
