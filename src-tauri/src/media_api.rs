@@ -4,7 +4,7 @@ extern crate ffmpeg_next as ffmpeg;
 
 use crate::media::audio::{AudioSink, AudioSinkKind};
 use crate::media::internal::MediaError;
-use crate::media::video::{VideoSink, VideoSinkKind};
+use crate::media::video::VideoSession;
 use crate::media::{accel, audio, demux, frame, session, subtitles, units, video};
 
 use log::warn;
@@ -147,7 +147,7 @@ pub fn media_status(id: i32, state: State<Arc<Mutex<PlaybackRegistry>>>, channel
         None => -1,
     };
     let video_index = match session.video() {
-        Some((d, _)) => d.stream_info().index().to_i32().unwrap(),
+        Some(v) => v.stream_info().index().to_i32().unwrap(),
         None => -1,
     };
     send(
@@ -170,7 +170,7 @@ pub fn video_set_size(
     let mut ap = state.lock().unwrap();
     let Some(session) =
         ap.table.get_mut(&id) else { return send_invalid_id(&channel) };
-    let Some((_, VideoSinkKind::Player(c))) =
+    let Some(VideoSession::Player(_, c)) =
         session.video_mut() else { return send(&channel, MediaEvent::NoStream {}) };
 
     match c.set_output_size((width, height)) {
@@ -216,10 +216,10 @@ pub fn open_video(
         ap.table.get_mut(&id) else { return send_invalid_id(&channel) };
 
     let index = (video_id > 0).then_some(video_id as usize);
-    let (d, _) = match session.open_video_player(index, accel) {
+    let VideoSession::Player(d, _) = (match session.open_video_player(index, accel) {
         Ok(()) => session.video().unwrap(),
         Err(e) => return send_error!(&channel, e.to_string()),
-    };
+    }) else { unreachable!() };
 
     log::debug!("open_video: {id} {video_id}");
 
@@ -246,20 +246,20 @@ pub fn open_video_sampler(
         ap.table.get_mut(&id) else { return send_invalid_id(&channel) };
 
     let index = (video_id > 0).then_some(video_id as usize);
-    let (d, _) = match session.open_video_sampler(index) {
+    let VideoSession::Sampler(s) = (match session.open_video_sampler(index) {
         Ok(()) => session.video().unwrap(),
         Err(e) => return send_error!(&channel, e.to_string()),
-    };
+    }) else { unreachable!() };
 
     log::debug!("open_video_sampler: {id} {video_id}");
 
     send(&channel, MediaEvent::VideoStatus {
-        index: d.stream_info().index(),
-        framerate: d.framerate().into(),
-        is_vfr: d.is_vfr(),
-        start_time: d.stream_info().start_time_seconds(),
-        sample_aspect_ratio: d.sample_aspect_ratio().into(),
-        size: d.original_size()
+        index: s.stream_info().index(),
+        framerate: s.framerate().into(),
+        is_vfr: s.is_vfr(),
+        start_time: s.stream_info().start_time_seconds(),
+        sample_aspect_ratio: s.sample_aspect_ratio().into(),
+        size: s.original_size()
     });
     send_done(&channel);
 }
@@ -460,8 +460,8 @@ pub fn skip_until(
     if let Some((_, s)) = session.audio_mut() {
         s.clear();
     }
-    if let Some((_, s)) = session.video_mut() {
-        s.clear();
+    if let Some(v) = session.video_mut() {
+        v.clear();
     }
 
     let mut last_audio: Option<frame::Audio> = None;
@@ -480,7 +480,7 @@ pub fn skip_until(
         }
 
         if session.audio().as_ref().is_none_or(|(_, s)| !s.is_empty())
-            && session.video().as_ref().is_none_or(|(_, s)| !s.is_empty())
+            && session.video().as_ref().is_none_or(|v| !v.is_empty())
         {
             break;
         }
@@ -556,7 +556,7 @@ pub async fn sample_automatic(
                         None
                     };
                 let video =
-                    if let Some((_, VideoSinkKind::Sampler(s))) = session.video_mut() {
+                    if let Some(VideoSession::Sampler(s)) = session.video_mut() {
                         s.get_delta()
                     } else {
                         None
@@ -588,7 +588,7 @@ fn work(
         session.try_process()?;
         if start_time.elapsed() >= target_working_time {
             if session.audio().is_none_or(|(_, s)| !s.is_empty())
-            || session.video().is_none_or(|(_, s)| !s.is_empty())
+            || session.video().is_none_or(|v| !v.is_empty())
             {
                 return Ok(true);
             }
@@ -622,7 +622,7 @@ fn send_frames(
         };
 
     let video =
-        if let Some((_, VideoSinkKind::Player(s))) = session.video_mut() {
+        if let Some(VideoSession::Player(_, s)) = session.video_mut() {
             if s.is_empty() && let Some(f) = last_video {
                 s.process(f)?;
             }
@@ -709,7 +709,7 @@ pub fn get_keyframe_before(
     let ap = state.lock().unwrap();
     let Some(session) =
         ap.table.get(&id) else { return send_invalid_id(&channel) };
-    let Some((_, VideoSinkKind::Sampler(s))) =
+    let Some(VideoSession::Sampler(s)) =
         session.video() else { return send(&channel, MediaEvent::NoStream {}) };
 
     if let Some((time, byte_pos)) = s.get_keyframe_before(time) {
@@ -729,7 +729,7 @@ pub fn get_frame_before(
     let ap = state.lock().unwrap();
     let Some(session) =
         ap.table.get(&id) else { return send_invalid_id(&channel) };
-    let Some((_, VideoSinkKind::Sampler(s))) =
+    let Some(VideoSession::Sampler(s)) =
         session.video() else { return send(&channel, MediaEvent::NoStream {}) };
 
     if let Some((time, byte_pos)) = s.get_frame_before(time) {
@@ -752,7 +752,7 @@ pub fn test_performance(
         session::Session::create(std::path::Path::new(&path)).unwrap();
     session.open_video_player(None, hwaccel).unwrap();
     session.open_audio_player(None).unwrap();
-    if let Some((_, VideoSinkKind::Player(x))) = session.video_mut() {
+    if let Some(VideoSession::Player(_, x)) = session.video_mut() {
         x.set_output_size((768, 432)).unwrap();
     }
     log::info!("reading frames");
@@ -763,7 +763,7 @@ pub fn test_performance(
     while i < 10000 {
         session.try_process().unwrap();
         session.try_feed().unwrap();
-        if let Some((_, VideoSinkKind::Player(x))) = session.video_mut() {
+        if let Some(VideoSession::Player(_, x)) = session.video_mut() {
             let d = x.get_delta();
             i += d.len();
             iv += d.len();

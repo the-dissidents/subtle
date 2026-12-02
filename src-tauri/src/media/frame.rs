@@ -8,6 +8,7 @@ pub enum Frame {
 }
 
 pub struct FrameMetadata {
+    #[expect(unused)]
     pub byte_pos: isize,
     pub pkt_pos: i64,
     pub time: units::Seconds,

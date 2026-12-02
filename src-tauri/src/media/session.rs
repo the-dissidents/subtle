@@ -1,9 +1,9 @@
-use crate::media::{audio::{self, AudioSink}, demux, frame, internal::MediaError, units, video::{self, VideoSink}, subtitles};
+use crate::media::{audio::{self, AudioSink}, demux, frame, internal::MediaError, units, video::{self, VideoSession}, subtitles};
 
 pub struct Session {
     demuxer: demux::Demuxer,
     audio: Option<(audio::Decoder, audio::AudioSinkKind)>,
-    video: Option<(video::Decoder, video::VideoSinkKind)>,
+    video: Option<VideoSession>,
     subtitles: Option<subtitles::Decoder>,
 }
 
@@ -14,7 +14,7 @@ impl Session {
     pub fn audio(&self) -> Option<&(audio::Decoder, audio::AudioSinkKind)> {
         self.audio.as_ref()
     }
-    pub fn video(&self) -> Option<&(video::Decoder, video::VideoSinkKind)> {
+    pub fn video(&self) -> Option<&VideoSession> {
         self.video.as_ref()
     }
     pub fn subtitles(&self) -> Option<&subtitles::Decoder> {
@@ -23,7 +23,7 @@ impl Session {
     pub fn audio_mut(&mut self) -> Option<&mut (audio::Decoder, audio::AudioSinkKind)> {
         self.audio.as_mut()
     }
-    pub fn video_mut(&mut self) -> Option<&mut (video::Decoder, video::VideoSinkKind)> {
+    pub fn video_mut(&mut self) -> Option<&mut VideoSession> {
         self.video.as_mut()
     }
     pub fn subtitles_mut(&mut self) -> Option<&mut subtitles::Decoder> {
@@ -48,9 +48,8 @@ impl Session {
             d.flush();
             s.clear();
         }
-        if let Some((d, s)) = self.video.as_mut() {
-            d.flush();
-            s.clear();
+        if let Some(v) = self.video.as_mut() {
+            v.flush();
         }
         if let Some(d) = self.subtitles.as_mut() {
             d.flush();
@@ -77,8 +76,8 @@ impl Session {
     }
 
     pub fn seek_video(&mut self, time: units::Seconds) -> Result<(), MediaError> {
-        let (d, _c) = self.video.as_ref().unwrap();
-        self.demuxer.seek_stream(time, d.stream_info())?;
+        let v = self.video.as_ref().unwrap();
+        self.demuxer.seek_stream(time, v.stream_info())?;
         self.flush();
         Ok(())
     }
@@ -95,7 +94,7 @@ impl Session {
     ) -> Result<(), MediaError> {
         let decoder = video::Decoder::create(&self.demuxer, index, accel)?;
         let sink = video::Player::create(&decoder)?;
-        self.video = Some((decoder, sink.into()));
+        self.video = Some(VideoSession::Player(decoder, sink));
         Ok(())
     }
 
@@ -109,9 +108,8 @@ impl Session {
     }
 
     pub fn open_video_sampler(&mut self, index: Option<usize>) -> Result<(), MediaError> {
-        let decoder = video::Decoder::create(&self.demuxer, index, false)?;
-        let sink = video::Sampler::create(&decoder)?;
-        self.video = Some((decoder, sink.into()));
+        let sampler = video::Sampler::create(&self.demuxer, index)?;
+        self.video = Some(VideoSession::Sampler(sampler));
         Ok(())
     }
 
@@ -124,6 +122,9 @@ impl Session {
     /// returns `Ok(false)` on EOF
     pub fn try_feed(&mut self) -> Result<bool, MediaError> {
         let Some((i, packet)) = self.demuxer.next_packet() else {
+            if let Some(VideoSession::Sampler(s)) = self.video_mut() {
+                s.flush_eof();
+            }
             return Ok(false);
         };
         if let Some((d, _)) = self.audio_mut()
@@ -131,10 +132,14 @@ impl Session {
         {
             d.feed(&packet)?;
         }
-        if let Some((d, _)) = self.video_mut()
-            && d.stream_info().index() == i
-        {
-            d.feed(&packet)?;
+        match self.video_mut() {
+            Some(VideoSession::Player(d, _)) if d.stream_info().index() == i => {
+                d.feed(&packet)?;
+            }
+            Some(VideoSession::Sampler(s)) if s.stream_info().index() == i => {
+                s.feed_packet(&packet);
+            }
+            _ => {}
         }
         if let Some(d) = self.subtitles_mut()
             && d.stream_info().index() == i
@@ -168,7 +173,7 @@ impl Session {
                 }
                 last_audio = Some(f);
             }
-            if let Some((d, c)) = self.video_mut()
+            if let Some(VideoSession::Player(d, c)) = self.video_mut()
                 && let Some(f) = d.try_receive()?
             {
                 if f.meta.time >= when {
