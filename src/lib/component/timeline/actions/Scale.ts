@@ -13,9 +13,13 @@ export class Scale extends TimelineAction {
     }
 
     override async onDrag(_offsetX: number, _offsetY: number, ev: MouseEvent) {
-        await this.layout.setScale(this.origScale /
-            Math.pow(1.03, (this.e0.clientX - ev.clientX)));
-        await this.layout.setOffset(this.origPos - this.e0.offsetX / this.layout.scale);
+        const nextScale = Math.min(500, Math.max(
+            this.origScale / Math.pow(1.03, (this.e0.clientX - ev.clientX)),
+            this.layout.width / this.layout.positionSpan,
+            0.15
+        ));
+        const nextOffset = this.origPos - this.e0.offsetX / nextScale;
+        await this.layout.setScaleAndOffset(nextScale, nextOffset);
     }
 
     override onDragEnd(): Promise<void> | void {

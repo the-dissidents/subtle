@@ -10,10 +10,11 @@ import { EventHost } from "@the_dissidents/svelte-ui";
 import { MediaSampler } from "./MediaSampler";
 import { TimelineHandle } from "./Input.svelte";
 import { get } from "svelte/store";
-import { RichText } from "../../core/RichText";
+import { RichText, type RichText as RichTextValue } from "../../core/RichText";
 
 const PRELOAD_MARGIN = 10;
 const CURSOR_SAFE_AREA_RIGHT_MARGIN = 50;
+const PLAYBACK_WAVEFORM_RENDER_INTERVAL_MS = 300;
 
 export type Box = {
   x: number, y: number,
@@ -30,8 +31,31 @@ export class TimelineLayout {
   requestedSampler = false;
   requestedLayout = false;
   #samplerMedia: MMedia | undefined;
+  #waveformRevision = 0;
+  #tracksRevision = 0;
 
   onLayout = new EventHost();
+
+  get waveformRevision() {
+    return this.#waveformRevision;
+  }
+
+  get tracksRevision() {
+    return this.#tracksRevision;
+  }
+
+  invalidateWaveform() {
+    this.#waveformRevision++;
+  }
+
+  invalidateTracks() {
+    this.#tracksRevision++;
+  }
+
+  invalidateStatic() {
+    this.#waveformRevision++;
+    this.#tracksRevision++;
+  }
 
   /** pixels per second */
   #scale = 1;
@@ -42,13 +66,71 @@ export class TimelineLayout {
 
   #shownStyles: SubtitleStyle[] = [];
   #stylesMap = new Map<SubtitleStyle, number>();
+  #sortedEntries: { entry: SubtitleEntry, index: number }[] = [];
+  #prefixMaxEnd: number[] = [];
+  #cachedMaxEnd = 0;
+  #entriesIndexDirty = true;
+  #richTextCache = new WeakMap<object, string>();
+  #samplerTimer: ReturnType<typeof setTimeout> | null = null;
+  #waveformProgressTimer: ReturnType<typeof setTimeout> | null = null;
+  #lastWaveformProgressRender = 0;
+
+  #richTextToString(text: RichTextValue): string {
+    if (typeof text === 'string') return text;
+    let cached = this.#richTextCache.get(text);
+    if (cached === undefined) {
+      cached = RichText.toString(text);
+      this.#richTextCache.set(text, cached);
+    }
+    return cached;
+  }
+
+  #clearWaveformProgressTimer() {
+    if (this.#waveformProgressTimer !== null) {
+      clearTimeout(this.#waveformProgressTimer);
+      this.#waveformProgressTimer = null;
+    }
+  }
+
+  #scheduleWaveformProgressRender() {
+    const minInterval = Playback.isPlaying ? PLAYBACK_WAVEFORM_RENDER_INTERVAL_MS : 0;
+    const now = performance.now();
+    const elapsed = now - this.#lastWaveformProgressRender;
+    if (minInterval === 0 || elapsed >= minInterval) {
+      this.#clearWaveformProgressTimer();
+      this.#lastWaveformProgressRender = now;
+      this.invalidateWaveform();
+      this.manager.requestRender();
+      return;
+    }
+    if (this.#waveformProgressTimer === null) {
+      this.#waveformProgressTimer = setTimeout(() => {
+        this.#waveformProgressTimer = null;
+        this.#lastWaveformProgressRender = performance.now();
+        this.invalidateWaveform();
+        this.manager.requestRender();
+      }, minInterval - elapsed);
+    }
+  }
 
   async #makeSampler(audio: number) {
     Debug.assert(this.#samplerMedia !== undefined);
     const sampler = await MediaSampler.open(
       this.#samplerMedia, audio,
       TimelineConfig.data.waveformResolution);
-    sampler.onProgress = () => this.manager.requestRender();
+    sampler.onProgress = () => {
+      this.#scheduleWaveformProgressRender();
+    };
+    sampler.onComplete = () => {
+      this.#clearWaveformProgressTimer();
+      this.#lastWaveformProgressRender = performance.now();
+      this.invalidateWaveform();
+      this.requestedSampler = true;
+      this.scheduleSampler(0);
+      this.manager.requestRender();
+    };
+    this.#clearWaveformProgressTimer();
+    this.invalidateWaveform();
     this.requestedSampler = true;
     this.manager.requestRender();
     return sampler;
@@ -77,6 +159,7 @@ export class TimelineLayout {
 
     Playback.onLoaded.bind(this, () => {
       // Playback.setPosition(0);
+      this.invalidateStatic();
       this.requestedSampler = true;
       this.manager.requestRender();
     })
@@ -86,9 +169,11 @@ export class TimelineLayout {
         return Debug.early();
       Debug.assert(this.#samplerMedia !== undefined && !this.#samplerMedia.isClosed);
       await Debug.info('closing timeline');
+      this.#clearWaveformProgressTimer();
       await Playback.sampler.close();
       this.#samplerMedia = undefined;
       Playback.sampler = null;
+      this.invalidateStatic();
       await Playback.setPosition(0);
       this.manager.requestRender();
       await Debug.info('closed timeline');
@@ -121,18 +206,25 @@ export class TimelineLayout {
     Source.onSubtitlesChanged.bind(this, async (type) => {
       if (type == ChangeType.StyleDefinitions || type == ChangeType.General)
         this.requestedLayout = true;
+      if (type == ChangeType.Times || type == ChangeType.General || type == ChangeType.Order)
+        this.#entriesIndexDirty = true;
       if (type == ChangeType.Times || type == ChangeType.General)
         await this.#updateContentArea();
-      if (type != ChangeType.Metadata)
+      if (type != ChangeType.Metadata) {
+        this.invalidateTracks();
         this.manager.requestRender();
+      }
     });
 
     Source.onSubtitleViewChanged.bind(this, () => {
+        this.invalidateTracks();
         this.manager.requestRender();
     });
 
     Source.onSubtitleObjectReload.bind(this, (newFile) => {
       this.requestedLayout = true;
+      this.#entriesIndexDirty = true;
+      this.invalidateTracks();
       this.manager.requestRender();
 
       const state = Source.subs.metadata.uiState;
@@ -159,11 +251,27 @@ export class TimelineLayout {
     });
   }
 
-  // TODO: cache it
+  #ensureEntryIndex() {
+    const entries = Source.subs.entries;
+    if (!this.#entriesIndexDirty && this.#sortedEntries.length === entries.length) return;
+    this.#entriesIndexDirty = false;
+    this.#sortedEntries = entries
+      .map((entry, index) => ({ entry, index }))
+      .sort((a, b) => a.entry.start - b.entry.start);
+    this.#prefixMaxEnd = new Array<number>(this.#sortedEntries.length);
+    let maxEnd = -Infinity;
+    for (let i = 0; i < this.#sortedEntries.length; i++) {
+      maxEnd = Math.max(maxEnd, this.#sortedEntries[i].entry.end);
+      this.#prefixMaxEnd[i] = maxEnd;
+    }
+    this.#cachedMaxEnd = maxEnd > 0 ? maxEnd : 0;
+  }
+
   get maxPosition() {
-    return Playback.loaded && Playback.player !== null
-      ? Playback.endTime + 20
-      : Math.max(0, ...Source.subs.entries.map((x) => x.end)) + 20;
+    if (Playback.loaded && Playback.player !== null)
+      return Playback.endTime + 20;
+    this.#ensureEntryIndex();
+    return this.#cachedMaxEnd + 20;
   }
 
   get minPosition() {
@@ -208,10 +316,59 @@ export class TimelineLayout {
     this.requestedSampler = true;
   }
 
+  async setScaleAndOffset(v: number, seconds: number) {
+    Debug.assert(v > 0);
+    v = Math.max(v, this.width / this.positionSpan, 0.15);
+    v = Math.min(v, 500);
+
+    if (v !== this.#scale) {
+      this.#scale = v;
+      await this.#updateContentArea();
+    }
+
+    if (seconds < 0) seconds = 0;
+    seconds = Math.max(seconds, this.minPosition);
+    seconds = Math.min(seconds, this.maxPosition - this.width / this.#scale);
+    await this.manager.setScroll({ x: seconds * this.#scale });
+    this.manager.requestRender();
+    this.requestedSampler = true;
+  }
+
   getVisibleEntries(): SubtitleEntry[] {
-    const end = this.offset + this.width / this.scale;
-    return Source.subs.entries.filter(
-      (ent) => ent.end > this.offset && ent.start < end);
+    const offset = this.offset;
+    const end = offset + this.width / this.scale;
+    if (TimelineHandle.isDuringAction()) {
+      return Source.subs.entries.filter(
+        (ent) => ent.end > offset && ent.start < end);
+    }
+
+    this.#ensureEntryIndex();
+    const sorted = this.#sortedEntries;
+    const n = sorted.length;
+    if (n === 0) return [];
+
+    // binary search for last entry with start < end
+    let lo = 0, hi = n - 1, right = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sorted[mid].entry.start < end) {
+        right = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (right < 0) return [];
+
+    const visible: { entry: SubtitleEntry, index: number }[] = [];
+    for (let i = right; i >= 0; i--) {
+      if (this.#prefixMaxEnd[i] <= offset) break;
+      const item = sorted[i];
+      if (item.entry.end > offset)
+        visible.push(item);
+    }
+    visible.sort((a, b) => a.index - b.index);
+    return visible.map((x) => x.entry);
   }
 
   getHorizontalPos(ent: SubtitleEntry, opt?: {local?: boolean}): [w: number, x: number] {
@@ -223,13 +380,15 @@ export class TimelineLayout {
 
   getEntryPositions(ent: SubtitleEntry): (Box & {text: string, style: SubtitleStyle})[] {
     const [w, x] = this.getHorizontalPos(ent);
-    return [...ent.texts.entries()].flatMap(([style, text]) => {
-      if (!this.#shownStyles.includes(style)) return [];
-      const i = this.#stylesMap.get(style) ?? 0;
+    const result: (Box & {text: string, style: SubtitleStyle})[] = [];
+    for (const [style, text] of ent.texts) {
+      const i = this.#stylesMap.get(style);
+      if (i === undefined) continue;
       const y = this.entryHeight * i
         + TimelineLayout.HEADER_HEIGHT + TimelineLayout.TRACKS_PADDING;
-      return [{x: x, y: y, w: w, h: this.entryHeight, text: RichText.toString(text), style}];
-    });
+      result.push({x, y, w, h: this.entryHeight, text: this.#richTextToString(text), style});
+    }
+    return result;
   }
 
   getChannelFromOffsetY(y: number, clamp = false): SubtitleStyle | undefined {
@@ -296,6 +455,7 @@ export class TimelineLayout {
       Math.max(30, ...this.#shownStyles.map((x) => ctx.measureText(x.name).width))
       + TimelineLayout.LEFT_COLUMN_MARGIN * 2;
 
+    this.invalidateTracks();
     this.manager.requestRender();
     await this.#updateContentArea();
     this.onLayout.dispatch();
@@ -320,6 +480,15 @@ export class TimelineLayout {
     this.manager.requestRender();
   }
 
+  scheduleSampler(delayMs = 80) {
+    if (this.#samplerTimer !== null) return;
+    this.#samplerTimer = setTimeout(() => {
+      this.#samplerTimer = null;
+      if (this.requestedSampler)
+        this.processSampler();
+    }, delayMs);
+  }
+
   processSampler() {
     if (!Playback.sampler) return;
     const s = Playback.sampler;
@@ -331,8 +500,10 @@ export class TimelineLayout {
       if (s.sampleProgress + PRELOAD_MARGIN < left) {
         void Debug.trace('cancelling', s.sampleProgress);
         s.tryCancelSampling();
-      } else
-        s.changeSamplingEnd(Math.min(s.sampleEnd, right + PRELOAD_MARGIN))
+      } else {
+        const targetEnd = Math.min(Playback.duration + s.startTime, right + PRELOAD_MARGIN);
+        s.changeSamplingEnd(targetEnd);
+      }
       return;
     }
 

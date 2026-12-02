@@ -12,6 +12,7 @@ export class Audio {
     #worklet: AudioWorkletNode;
     #mutex = new Mutex(1000, 'audio');
     #volume = 1;
+    #feedbackTimestamp = 0;
     #playbackRate = 1;
 
     #feedback: AudioFeedbackData = {
@@ -45,6 +46,17 @@ export class Audio {
         return this.#feedback.time;
     }
 
+    get interpolatedTime(): number | undefined {
+        const base = this.#feedback.time;
+        if (base === undefined) return undefined;
+        if (!this.#feedback.isPlaying) return base;
+        const rate = this.#playbackRate;
+        const elapsed = Math.max(0, (performance.now() - this.#feedbackTimestamp) / 1000) * rate;
+        const capped = Math.min(elapsed, 0.25 * rate);
+        return this.#feedback.tailTime !== undefined
+            ? Math.min(base + capped, this.#feedback.tailTime)
+            : base + capped;
+    }
 
     get head() {
         return this.#feedback.headTime;
@@ -102,6 +114,7 @@ export class Audio {
             }, 1000);
             this.#onAudioFeedback = (data) => {
                 this.#feedback = data;
+                this.#feedbackTimestamp = performance.now();
                 resolve();
             };
             this.#worklet.port.postMessage(msg);

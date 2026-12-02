@@ -79,6 +79,18 @@ class Index {
         if (it.equals(this.set.rEnd())) return false;
         return it.pointer[0] <= right;
     }
+
+    /** returns all keyframe timestamps in [left, right] in ascending order */
+    queryRange(left: number, right: number): number[] {
+        const result: number[] = [];
+        const end = this.set.end();
+        for (const it = this.set.lowerBound(left); !it.equals(end); it.next()) {
+            const t = it.pointer[0];
+            if (t > right) break;
+            result.push(t);
+        }
+        return result;
+    }
 }
 
 export class MediaSampler {
@@ -115,6 +127,7 @@ export class MediaSampler {
     #videoIndex: Index;
 
     onProgress?: () => void;
+    onComplete?: () => void;
 
     get startTime() { return this.media.audio!.startTime; }
     get endTime() {
@@ -147,6 +160,10 @@ export class MediaSampler {
 
     keyframeData(from: number, to: number) {
         return this.#videoIndex.query(from, to);
+    }
+
+    keyframesInRange(from: number, to: number): number[] {
+        return this.#videoIndex.queryRange(from, to);
     }
 
     async getKeyframeBefore(time: number) {
@@ -254,6 +271,7 @@ export class MediaSampler {
             else
                 this.#unfilledAttempts = 0;
             this.onProgress?.();
+            this.onComplete?.();
         }
     }
 
