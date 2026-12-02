@@ -8,7 +8,7 @@ import { CompiledLintProfile, CompoundLinter } from "../core/LintProfile";
 import { Compatibility } from "../frontend/Compatibility.svelte";
 import { RichText } from "../core/RichText";
 import { SubtitleEntry, type SubtitleStyle } from "../core/Subtitles.svelte";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Editing, Selection, SelectMode } from "../frontend/Editing";
 import { Frontend } from "../frontend/Frontend";
 import { ChangeCause, ChangeType, Source } from "../frontend/Source.svelte";

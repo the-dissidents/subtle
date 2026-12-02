@@ -1,7 +1,7 @@
 import { OrderedMap } from "@js-sdsl/ordered-map";
 import { MMedia, type SampleResult } from "../../API";
 import { InterfaceConfig } from "../../config/Groups";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { AggregationTree } from "../../details/AggregationTree";
 import { Mutex } from "../../details/Mutex";
 

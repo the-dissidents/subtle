@@ -2,7 +2,7 @@ import { _ } from 'svelte-i18n';
 
 import { MAPI } from "../API";
 import { COMPATIBILITY_ENCODINGS, CompatibilityEncodingId } from "../core/Compatibility";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { UnsupportedCharacterLinter } from "../linter/Encoding";
 
 import { ChangeType, Source } from "./Source.svelte";

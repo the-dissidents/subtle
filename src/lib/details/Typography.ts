@@ -1,4 +1,4 @@
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 const RealDims = new Map<string, number>();
 

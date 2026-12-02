@@ -1,6 +1,6 @@
 import type { BackendSubtitleData } from "$lib/API";
 import { Basic } from "$lib/Basic";
-import { Debug } from "$lib/Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { SubtitleEntry, Subtitles } from "../Subtitles.svelte";
 import { ASSParser } from "./ASS.svelte";
 

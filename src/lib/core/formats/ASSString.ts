@@ -1,4 +1,4 @@
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import type { WrapStyle } from "../../details/TextLayout";
 import type { AlignMode } from "../Labels";
 import type { RichText, RichTextAttr, RichTextNode } from "../RichText";

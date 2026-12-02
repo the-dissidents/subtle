@@ -1,6 +1,8 @@
-import { Debug } from "../Debug";
-import { Frontend } from "./Frontend";
-import type { KeyBinding, CommandBinding } from "./Keybinding";
+import { Debug } from '@the_dissidents/tauri-debug';
+
+import { type UIFocus } from "./Frontend";
+import type { CommandBinding } from "./Keybinding";
+import { Command } from '@the_dissidents/tauri-keybinding';
 
 import { Menu, type MenuItemOptions, type SubmenuOptions } from "@tauri-apps/api/menu";
 import { overlayMenu } from "@the_dissidents/svelte-ui";
@@ -65,62 +67,68 @@ export type UICommandType = 'simple' | 'menu' | 'dialog';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyUICommand = UICommand<any>;
 
-export class UICommand<TState = void> {
-    static #activated = new Map<UICommand<unknown>, KeyBinding | null>();
-    static get activeCommands(): ReadonlyMap<UICommand<unknown>, KeyBinding | null> {
-        return this.#activated;
+async function runItem<TState>(item: CommandOptions<TState>) {
+    Debug.assert(!item.isApplicable || item.isApplicable?.());
+    if ('items' in item) {
+        const items = unwrap(item.items);
+        const n = await overlayMenu(
+            items.map((x) => ({
+                text: unwrap(x.name),
+                disabled: x.isApplicable ? !x.isApplicable() : false
+            })),
+            {
+                title: unwrap(item.name),
+                text: unwrap(item.menuName ?? ''),
+                emptyText: unwrap(item.emptyText ?? ''),
+                rememberedItem: item.rememberedItem
+            }
+        );
+        if (n < 0) return null;
+        item.rememberedItem = unwrap(items[n].name);
+        return await runItem(items[n]);
+    } else {
+        return await item.call();
     }
+}
 
+export class UICommand<TState = void> extends Command<UIFocus, TState> {
     public readonly defaultBindings: readonly CommandBinding[];
 
-    #state: { value: TState } | undefined;
-
-    get activated() {
-        return UICommand.#activated.has(this);
-    }
-
     constructor(
-        public readonly category: () => string,
-        public bindings: CommandBinding[],
-        private options: CommandOptions<TState>
+        readonly category: () => string,
+        bindings: CommandBinding[],
+        private opts: CommandOptions<TState>
     ) {
+        super(bindings, {
+            name: opts.name,
+            isApplicable: opts.isApplicable,
+            onDeactivate: opts.onDeactivate,
+
+            async call() {
+                return runItem(opts);
+            }
+        });
         this.defaultBindings = bindings.map((x) => x.clone());
     }
 
     get type(): UICommandType {
-        return 'call' in this.options
-            ? (this.options.isDialog ? 'dialog' : 'simple')
+        return 'call' in this.opts
+            ? (this.opts.isDialog ? 'dialog' : 'simple')
             : 'menu' ;
-    }
-
-    get name() {
-        return unwrap(this.options.name);
-    }
-
-    get isApplicable() {
-        return this.options.isApplicable?.() ?? true;
-    }
-
-    getDisplayAccel() {
-        const focus = Frontend.getUIFocus();
-        const b = this.bindings.find((x) => !x.contexts || x.contexts.has(focus));
-        if (b && b.sequence.length == 1)
-            return b.sequence[0].toString();
-        return null;
     }
 
     // FIXME: using command as menu item does not update its `activated` state
     toMenuItem(): SubmenuOptions {
-        return commandOptionToMenu(this.options, this, [], false);
+        return commandOptionToMenu(this.opts, this, [], false);
     }
 
     toGlobalMenuItem(): SubmenuOptions {
-        return commandOptionToMenu(this.options, this, [], true);
+        return commandOptionToMenu(this.opts, this, [], true);
     }
 
     wrap(name: string | (() => string)): CommandOptions<TState> {
         return {
-            ...this.options,
+            ...this.opts,
             linkedCommand: this,
             name
         };
@@ -130,7 +138,7 @@ export class UICommand<TState = void> {
         if (!this.isApplicable)
             return Debug.early();
 
-        const opt = commandOptionToMenu(this.options, this, [], false);
+        const opt = commandOptionToMenu(this.opts, this, [], false);
         if ('items' in opt) {
             await (await Menu.new(opt)).popup();
         } else {
@@ -141,60 +149,5 @@ export class UICommand<TState = void> {
     async call() {
         if (await this.start() && this.activated)
             await this.end();
-    }
-
-    async #runCommand(item: CommandOptions<TState>) {
-        if (!this.isApplicable)
-            return Debug.early();
-        if ('items' in item) {
-            const items = unwrap(item.items);
-            const n = await overlayMenu(
-                items.map((x) => ({
-                    text: unwrap(x.name),
-                    disabled: x.isApplicable ? !x.isApplicable() : false
-                })),
-                {
-                    title: unwrap(item.name),
-                    text: unwrap(item.menuName ?? ''),
-                    emptyText: unwrap(item.emptyText ?? ''),
-                    rememberedItem: item.rememberedItem
-                }
-            );
-            if (n < 0) return;
-            item.rememberedItem = unwrap(items[n].name);
-            await this.#runCommand(items[n]);
-        } else {
-            this.#state = { value: await item.call() };
-        }
-    }
-
-    async start(key: KeyBinding | null = null) {
-        // don't start if already running
-        if (this.activated) return Debug.early();
-        if (!this.isApplicable) return false;
-
-        await Debug.trace('executing command', this.name);
-        // @ts-expect-error -- converting to unknown
-        UICommand.#activated.set(this, key);
-        await this.#runCommand(this.options);
-        // end immediately when there's no onDeactivate handler. this is for reducing the
-        // probability of accidentally leaving a command marked as activated for too long,
-        // e.g. in the case where the key is lifted only after the window lost focus
-        if (!this.options.onDeactivate)
-            // @ts-expect-error -- converting to unknown
-            UICommand.#activated.delete(this);
-        return true;
-    }
-
-    async end() {
-        Debug.assert(this.activated);
-        if (this.#state == undefined)
-            return; // inside a selection dialog
-        if (this.options.onDeactivate) {
-            await Debug.debug('executing onDeactivate', this.name);
-            await this.options.onDeactivate(this.#state.value);
-        }
-        // @ts-expect-error -- converting to unknown
-        UICommand.#activated.delete(this);
     }
 };

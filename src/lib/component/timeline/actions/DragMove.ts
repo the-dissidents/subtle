@@ -1,7 +1,7 @@
 import { Basic } from "$lib/Basic";
 import { InputConfig } from "$lib/config/Groups";
 import type { SubtitleEntry } from "$lib/core/Subtitles.svelte";
-import { Debug } from "$lib/Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Playback } from "$lib/frontend/Playback";
 import { Source } from "$lib/frontend/Source.svelte";
 import { TimelineConfig } from "../Config";

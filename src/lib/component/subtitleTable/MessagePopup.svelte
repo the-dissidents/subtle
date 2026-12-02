@@ -4,7 +4,7 @@ import type { Diagnostic } from "../../linter/Common";
 import { RichText } from "../../core/RichText";
 import { Filter, type SimpleMetricFilter } from "../../core/Filter";
 
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { ArrowRightIcon } from "@lucide/svelte";
 
 import { _ } from 'svelte-i18n';

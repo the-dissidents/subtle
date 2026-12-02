@@ -1,6 +1,6 @@
 import type { AudioFrameData, DecodeResult, MMedia, ReadonlyVideoFrameData, VideoFrameData } from "$lib/API";
 import { Basic, TimeoutError } from "$lib/Basic";
-import { Debug } from "$lib/Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Mutex } from "$lib/details/Mutex";
 import { RestartableTask } from "$lib/details/RestartableTask";
 import { SlabBuffer } from "$lib/details/SlabBuffer";

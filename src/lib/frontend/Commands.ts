@@ -1,6 +1,6 @@
 import { UICommand, type AnyUICommand } from "./CommandBase";
 
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Editing, KeepInViewMode, Selection, SelectMode } from "./Editing";
 import { Frontend, parseSubtitleSource } from "./Frontend";
 import { Source, ChangeType, ChangeCause } from "./Source.svelte";

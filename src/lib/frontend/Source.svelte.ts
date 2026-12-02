@@ -1,6 +1,6 @@
 console.info('Source loading');
 
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Subtitles } from "../core/Subtitles.svelte";
 import type { CompatibilityEncodingId } from "../core/Compatibility";
 import { Format } from "../core/formats/SimpleFormats";

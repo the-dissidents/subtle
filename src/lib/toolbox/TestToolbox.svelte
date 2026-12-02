@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Menu } from '@tauri-apps/api/menu';
 
 import { MAPI, MMedia } from "../API";
-import { Debug } from '../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import { UICommand } from '../frontend/CommandBase';
 import { Source, SourceCommands } from '../frontend/Source.svelte';

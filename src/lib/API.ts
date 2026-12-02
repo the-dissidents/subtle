@@ -1,5 +1,5 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
-import { Debug } from './Debug';
+import { Debug } from '@the_dissidents/tauri-debug';
 import { BinaryReader } from './details/BinaryReader';
 import type { MediaEvent } from './bindings/MediaEvent';
 import type { StreamDescription } from './bindings/StreamDescription';

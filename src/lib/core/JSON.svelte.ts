@@ -1,4 +1,4 @@
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { SubtitleEntry, Subtitles, SubtitleStyle, ZMetadata, ZStyleBase, ZPositioning } from "./Subtitles.svelte";
 import { type SubtitleFormat, type SubtitleParser } from "./formats/Format";
 import { AlignMode, LABEL_TYPES } from "./Labels";

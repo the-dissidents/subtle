@@ -1,6 +1,6 @@
 import * as z from "zod/v4-mini";
 import { Memorized } from "../config/MemorizedValue.svelte";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { fetch } from "@tauri-apps/plugin-http";
 
 const zReferenceString = z.array(z.union([

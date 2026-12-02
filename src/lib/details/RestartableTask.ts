@@ -1,4 +1,4 @@
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 export type CancellationToken = {
     readonly isCancelled: boolean;

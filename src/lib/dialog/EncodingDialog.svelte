@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { AnalyseResult, EncodingName } from 'chardet';
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { MAPI } from '../API';
 import DialogBase from '../DialogBase.svelte';
 import { COMPATIBILITY_ENCODINGS, compatibilityEncodingOf, type CompatibilityEncodingId } from '../core/Compatibility';

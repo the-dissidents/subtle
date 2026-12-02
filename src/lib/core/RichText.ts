@@ -1,5 +1,5 @@
 import * as z from "zod/v4-mini";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 // import { ZColor } from "./Serialization";
 
 import { zx } from '@traversable/zod';

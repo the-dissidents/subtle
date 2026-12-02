@@ -14,7 +14,7 @@ import { AlignCenterVerticalIcon, FrameIcon, MagnetIcon, MousePointerIcon, PenLi
 
 import { Popup, Tooltip } from '@the_dissidents/svelte-ui';
   import { Basic } from '../../Basic';
-  import { Debug } from '$lib/Debug';
+  import { Debug } from "@the_dissidents/tauri-debug";
 
 let currentMode = TimelineHandle.currentMode;
 let useSnap = TimelineHandle.useSnap;

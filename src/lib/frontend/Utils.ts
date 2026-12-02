@@ -6,7 +6,7 @@ import { SubtitleEntry, type SubtitleStyle } from "../core/Subtitles.svelte";
 import { Editing, Selection, SelectMode } from "./Editing";
 import { ChangeType, Source } from "./Source.svelte";
 
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { _, unwrapFunctionStore } from 'svelte-i18n';
 import { Frontend } from "./Frontend";
 import { RichText } from "../core/RichText";

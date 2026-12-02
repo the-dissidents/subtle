@@ -3,7 +3,7 @@ console.info('PublicConfig loading');
 import { path } from "@tauri-apps/api";
 import { join } from "@tauri-apps/api/path";
 import * as fs from "@tauri-apps/plugin-fs";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Basic } from "../Basic";
 import { tick } from "svelte";
 import { hook, type Snapshot } from "../details/Hook.svelte";

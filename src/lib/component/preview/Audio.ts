@@ -1,5 +1,5 @@
 import type { AudioFrameData } from '../../API';
-import { Debug } from '../../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Mutex } from '../../details/Mutex';
 import type { AudioFeedbackData, AudioInputData } from './worker/DecodedAudioLoader';
 import decodedAudioLoaderUrl from './worker/DecodedAudioLoader?worker&url';

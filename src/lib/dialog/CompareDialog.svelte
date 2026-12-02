@@ -18,7 +18,7 @@ import { Interface } from '../frontend/Interface';
 import { Source } from '../frontend/Source.svelte';
 import { InputConfig } from "../config/Groups";
 import { constructData, constructHTMLReport, constructOutput, type DataEntry } from "./CompareReport";
-  import { Debug } from "$lib/Debug";
+  import { Debug } from "@the_dissidents/tauri-debug";
 
 interface Props {
   args: [style: SubtitleStyle],

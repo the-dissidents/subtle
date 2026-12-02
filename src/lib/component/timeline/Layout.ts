@@ -1,16 +1,20 @@
 import { MMedia } from "../../API";
 import { CanvasManager } from "../../CanvasManager";
-import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
-import { ChangeType, Source } from "../../frontend/Source.svelte";
-import { Debug } from "../../Debug";
-import { Playback } from "../../frontend/Playback";
+
 import { DebugConfig, InterfaceConfig } from "../../config/Groups";
 import { TimelineConfig } from "./Config";
-import { EventHost } from "@the_dissidents/svelte-ui";
+
 import { MediaSampler } from "./MediaSampler";
 import { TimelineHandle } from "./Input.svelte";
-import { get } from "svelte/store";
+
 import { RichText } from "../../core/RichText";
+import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
+import { ChangeType, Source } from "../../frontend/Source.svelte";
+import { Playback } from "../../frontend/Playback";
+
+import { Debug } from '@the_dissidents/tauri-debug';
+import { EventHost } from "@the_dissidents/svelte-ui";
+import { get } from "svelte/store";
 
 const PRELOAD_MARGIN = 10;
 const CURSOR_SAFE_AREA_RIGHT_MARGIN = 50;

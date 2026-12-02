@@ -26,7 +26,7 @@ export type ImportFormat<P extends SubtitleParser> = {
 </script>
 
 <script lang="ts" generics="P extends SubtitleParser">
-import { Debug } from '../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 import type { Subtitles } from '../core/Subtitles.svelte';
 import type { SubtitleParseMessage, SubtitleParser } from '../core/formats/Format';
 import { groupBy, type GroupedBy, type OneGroup } from '../details/GroupBy';

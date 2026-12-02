@@ -1,5 +1,5 @@
 import { SvelteMap } from "svelte/reactivity";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { SubtitleEntry, Subtitles, SubtitleStyle } from "./Subtitles.svelte";
 import { RichText } from "./RichText";
 import { ASSString } from "./formats/ASSString";

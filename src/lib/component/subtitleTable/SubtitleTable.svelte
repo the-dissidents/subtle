@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Metrics, type MetricContext } from "../../core/Filter";
 import { Frontend, focusablePanel } from "../../frontend/Frontend";
 

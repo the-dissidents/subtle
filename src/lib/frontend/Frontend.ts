@@ -4,7 +4,7 @@ import { tick } from "svelte";
 import { DebugConfig, InputConfig } from "../config/Groups";
 import { Format } from "../core/formats/SimpleFormats";
 import { type SubtitleParsableFormat } from "../core/formats/Format";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { get, readonly, writable } from "svelte/store";
 import type { Attachment } from "svelte/attachments";
 

@@ -3,7 +3,7 @@ import { Selection } from "$lib/frontend/Editing";
 import { TimelineInput } from "../Input.svelte";
 import type { TimelineLayout, Box } from "../Layout";
 import { TimelineAction } from "./TimelineAction";
-import { Debug } from "$lib/Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 export class BoxSelect extends TimelineAction {
     origSelection: SubtitleEntry[];

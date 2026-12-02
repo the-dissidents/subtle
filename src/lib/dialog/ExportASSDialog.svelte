@@ -10,7 +10,7 @@ import { Compatibility } from '../frontend/Compatibility.svelte';
 
 import { Fonts } from '../Fonts';
 import { MAPI } from '../API';
-import { Debug } from '../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import DialogBase from '../DialogBase.svelte';
 import ExportCompatibilityOptions from './ExportCompatibilityOptions.svelte';

@@ -1,6 +1,8 @@
 <script lang="ts">
 console.info('App loading', performance.now());
 
+import { Debug, LogLevelFilter } from '@the_dissidents/tauri-debug';
+
 import { derived, get } from 'svelte/store';
 import { _, locale, isLoading } from 'svelte-i18n';
 import * as i18n from 'svelte-i18n';
@@ -45,7 +47,6 @@ import { Compatibility } from '$lib/frontend/Compatibility.svelte';
 import { Frontend } from '$lib/frontend/Frontend';
 
 import { Basic } from '$lib/Basic';
-import { Debug, GetLevelFilter } from '$lib/Debug';
 import { MAPI } from '$lib/API';
 import { Fonts } from '$lib/Fonts';
 import { Dialog } from '$lib/dialog';
@@ -128,12 +129,12 @@ MainConfig.hook(() => DebugConfig.data.redirectLogs, (v) => {
 });
 
 MainConfig.hook(() => DebugConfig.data.logLevel, (v) => {
-  Debug.filterLevel = GetLevelFilter[v as keyof typeof GetLevelFilter];
+  Debug.filterLevel = LogLevelFilter[v as keyof typeof LogLevelFilter];
   void Debug.debug('webview filter level =', v);
 });
 
 MainConfig.hook(() => DebugConfig.data.persistentLogLevel, (v) =>
-  void Debug.setPersistentFilterLevel(GetLevelFilter[v as keyof typeof GetLevelFilter]));
+  void Debug.setPersistentFilterLevel(LogLevelFilter[v as keyof typeof LogLevelFilter]));
 
 let settingTheme = false;
 // eslint-disable-next-line @typescript-eslint/no-misused-promises
@@ -217,10 +218,10 @@ async function init() {
 void init();
 
 let errorBanner = $state({open: false});
-Debug.onError.bind({}, (origin, _msg) => {
+Debug.onError = (origin, _msg) => {
   if (origin == 'ffmpeg') return;
   errorBanner.open = true;
-});
+};
 
 let versionBanner = $state({open: false});
 onMount(() => {

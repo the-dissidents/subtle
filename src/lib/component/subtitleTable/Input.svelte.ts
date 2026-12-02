@@ -1,4 +1,4 @@
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import type { CanvasManager } from "../../CanvasManager";
 import { SubtitleEntry } from "../../core/Subtitles.svelte";
 

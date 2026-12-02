@@ -2,7 +2,7 @@
 import { MainConfig } from "../config/Groups";
 import type { PublicConfigGroup, PublicConfigGroupDefinition } from '../config/PublicConfig.svelte';
 import { Interface } from '../frontend/Interface';
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import DialogBase from '../DialogBase.svelte';
 import { NumberInput } from '@the_dissidents/svelte-ui';

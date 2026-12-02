@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Debug } from '../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Memorized } from '../config/MemorizedValue.svelte';
 import { guardAsync } from '../frontend/Frontend';
 import { Reference, zReferenceSource, type ReferenceSource, type ReferenceString } from '../frontend/References';

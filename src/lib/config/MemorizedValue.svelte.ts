@@ -2,7 +2,7 @@ console.info('MemorizedValue loading');
 
 import { path } from "@tauri-apps/api";
 import { Basic } from "../Basic";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { BaseDirectory, exists, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import * as z from "zod/v4-mini";
 import { guardAsync } from "../frontend/Frontend";

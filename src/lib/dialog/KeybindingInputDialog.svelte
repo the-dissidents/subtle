@@ -3,7 +3,7 @@
 -->
 
 <script lang="ts">
-import { Debug } from '../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 import DialogBase from '../DialogBase.svelte';
 import { _ } from 'svelte-i18n';
 import { CommandBinding, KeyBinding, KeybindingManager } from '../frontend/Keybinding';

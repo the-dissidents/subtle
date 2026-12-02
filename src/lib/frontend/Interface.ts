@@ -1,36 +1,37 @@
 console.info('Interface loading');
 
 import { get } from "svelte/store";
-
 import * as dialog from "@tauri-apps/plugin-dialog";
 import * as fs from "@tauri-apps/plugin-fs";
-
-import { Subtitles } from "../core/Subtitles.svelte";
-import { Format } from "../core/formats/SimpleFormats";
-import type { CompatibilityEncodingId } from "../core/Compatibility";
 
 import { ChangeType, Source } from "./Source.svelte";
 import { Selection } from "./Editing";
 import { Frontend, guardAsync } from "./Frontend";
 import { Playback } from "./Playback";
 import { MainConfig } from "../config/Groups";
+import { Memorized } from "../config/MemorizedValue.svelte";
 import { Basic } from "../Basic";
 
 import { unwrapFunctionStore, _ } from 'svelte-i18n';
-import { SubtitleUtil } from "../core/SubtitleUtil.svelte";
-import { Debug } from "../Debug";
+import { Debug } from '@the_dissidents/tauri-debug';
+import { path } from "@tauri-apps/api";
+
 import { MAPI } from "../API";
 import { UICommand } from "./CommandBase";
 import { CommandBinding, KeybindingManager } from "./Keybinding";
+
+import { SubtitleUtil } from "../core/SubtitleUtil.svelte";
 import { ASSSubtitles } from "../core/formats/ASS.svelte";
-import { Memorized } from "../config/MemorizedValue.svelte";
-import { ImportFormatDialogs } from "../dialog/ImportFormatDialogs";
 import { SRTSubtitles } from "../core/formats/SRT.svelte";
 import { STLSubtitles } from "../core/formats/STL.svelte";
 import { JSONSubtitles } from "../core/JSON.svelte";
+import { Subtitles } from "../core/Subtitles.svelte";
+import { Format } from "../core/formats/SimpleFormats";
+import type { CompatibilityEncodingId } from "../core/Compatibility";
+
 import { openDialog } from "../DialogOutlet.svelte";
 import { Dialog } from "../dialog";
-import { path } from "@tauri-apps/api";
+import { ImportFormatDialogs } from "../dialog/ImportFormatDialogs";
 
 const $_ = unwrapFunctionStore(_);
 

@@ -8,7 +8,7 @@
   import { fromRichText, RichTextSchema, toRichText } from "./Schema";
   import { VirtualSelection } from "./VirtualSelection";
 
-  import { Debug } from "../../Debug";
+  import { Debug } from "@the_dissidents/tauri-debug";
   import { RichText } from "../../core/RichText";
   import { hook } from "../../details/Hook.svelte";
 

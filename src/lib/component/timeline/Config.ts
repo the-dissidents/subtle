@@ -3,7 +3,7 @@ import { PublicConfigGroup } from '../../config/PublicConfig.svelte';
 import { UICommand } from '../../frontend/CommandBase';
 import { Editing, Selection } from '../../frontend/Editing';
 import { CommandBinding, KeybindingManager } from '../../frontend/Keybinding';
-import { Debug } from '../../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 import { unbindEvents } from '@the_dissidents/svelte-ui';
 import { Playback } from '../../frontend/Playback';
 import { ChangeType, Source } from '../../frontend/Source.svelte';

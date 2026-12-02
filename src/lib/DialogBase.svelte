@@ -1,7 +1,7 @@
 <script lang="ts">
 import { tick, type Snippet } from "svelte";
 import { _ } from 'svelte-i18n';
-import { Debug } from "./Debug";
+import { Debug } from '@the_dissidents/tauri-debug';
 import { Frontend } from "./frontend/Frontend";
 
 export type DialogButton = {

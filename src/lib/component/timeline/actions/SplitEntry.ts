@@ -4,7 +4,7 @@ import { TimelineInput } from "../Input.svelte";
 import type { TimelineLayout } from "../Layout";
 import { RichText } from "$lib/core/RichText";
 import { TimelineAction } from "./TimelineAction";
-import { Debug } from "$lib/Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { _ } from "svelte-i18n";
 import { get } from "svelte/store";
 

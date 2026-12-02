@@ -1,5 +1,5 @@
 import type { TypedArray } from "../Basic";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 export class AggregationTree<T extends TypedArray> {
     #data: T;
@@ -29,7 +29,7 @@ export class AggregationTree<T extends TypedArray> {
 
         let first: number | null = this.#leafStart + start;
         let last: number | null = first + values.length - 1;
-        Debug.assert(start >= 0 && last < this.#data.length, 
+        Debug.assert(start >= 0 && last < this.#data.length,
             `set: start/end out of bound [${first}-${last}] vs [${this.#leafStart}-${this.#data.length}]`);
         this.#data.set(values, first);
 

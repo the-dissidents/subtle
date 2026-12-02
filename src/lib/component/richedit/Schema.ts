@@ -1,6 +1,6 @@
 import { Schema, Node, Mark } from "prosemirror-model";
 import type { RichText, RichTextAttr, RichTextNode } from "../../core/RichText";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 function getAttr(a: RichTextAttr): Mark {
     if (typeof a == 'string') {
@@ -74,7 +74,7 @@ export function toRichText(n: Node): RichTextNode[] {
 }
 
 export function fromRichText(t: RichText): Node {
-    return RichTextSchema.nodes.doc.create(null, 
+    return RichTextSchema.nodes.doc.create(null,
         Array.isArray(t) ? t.flatMap(getNode) : getNode(t));
 }
 

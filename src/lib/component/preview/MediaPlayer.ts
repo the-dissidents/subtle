@@ -2,7 +2,6 @@ import { MMedia, type AudioStatus, type ReadonlyVideoFrameData } from "../../API
 import { Basic } from "../../Basic";
 import type { CanvasManager } from "../../CanvasManager";
 import { InterfaceConfig } from "../../config/Groups";
-import { Debug } from "../../Debug";
 import { Mutex } from "../../details/Mutex";
 import { Playback } from "../../frontend/Playback";
 import { Audio } from "./Audio";
@@ -10,6 +9,8 @@ import { MediaConfig } from "./Config";
 import { AsyncEventHost, EventHost } from "@the_dissidents/svelte-ui";
 import { PlayerBuffer, type SeekOptions } from "./PlayerBuffer";
 import { barPlot } from "$lib/details/DebugPlot";
+
+import { Debug } from '@the_dissidents/tauri-debug';
 
 const DAMPING = 0.5;
 const N_LATENCY = 100;

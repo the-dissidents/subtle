@@ -5,7 +5,7 @@ import * as dialog from "@tauri-apps/plugin-dialog";
 import { writable } from 'svelte/store';
 import { _ } from 'svelte-i18n';
 
-import { Debug } from "./Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { SubtitleStyle, Subtitles } from "./core/Subtitles.svelte";
 import { AlignMode } from "./core/Labels";
 import { SubtitleTools } from "./core/SubtitleUtil.svelte";

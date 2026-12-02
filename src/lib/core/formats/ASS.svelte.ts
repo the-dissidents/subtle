@@ -1,6 +1,6 @@
 import * as Color from "colorjs.io/fn";
 import { Basic } from "../../Basic";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { DeserializationError } from "../Serialization";
 import { SubtitleEntry, Subtitles, SubtitleStyle } from "../Subtitles.svelte";
 import { type SubtitleFormat, type SubtitleParser, type SubtitleWriter } from "./Format";

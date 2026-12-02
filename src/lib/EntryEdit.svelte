@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Debug } from './Debug';
+import { Debug } from '@the_dissidents/tauri-debug';
 
 import LabelSelect from './LabelSelect.svelte';
 import StyleSelect from './StyleSelect.svelte';

@@ -1,4 +1,4 @@
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 export class Mutex {
     #busy = false;

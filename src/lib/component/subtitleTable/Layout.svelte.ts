@@ -2,7 +2,7 @@ import { CanvasManager } from "../../CanvasManager";
 import { InterfaceConfig, MainConfig } from "../../config/Groups";
 import { Filter, Metrics, type SimpleMetricFilter } from "../../core/Filter";
 import type { SubtitleEntry, SubtitleStyle } from "../../core/Subtitles.svelte";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { ChangeType, Source } from "../../frontend/Source.svelte";
 import { TableConfig } from "./Config";
 import { _ } from "svelte-i18n";

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { SubtitleStyle, type SubtitleEntry } from '../core/Subtitles.svelte';
 import { type LabelType } from "../core/Labels";
 import { RichText } from "../core/RichText";

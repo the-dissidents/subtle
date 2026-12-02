@@ -1,7 +1,7 @@
 console.info('Editing loading');
 
 import { Basic } from "../Basic";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { ChangeCause, ChangeType, Source } from "./Source.svelte";
 import { Frontend } from "./Frontend";
 

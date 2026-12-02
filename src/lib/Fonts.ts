@@ -1,7 +1,7 @@
 // import { convertFileSrc } from "@tauri-apps/api/core";
 import { MAPI } from "./API";
 import type { ResolvedFontFace } from "./bindings/ResolvedFontFace";
-import { Debug } from "./Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 // let counter = 0;
 let initialized = false;

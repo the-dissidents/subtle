@@ -98,7 +98,7 @@ import { onDestroy } from "svelte";
 import { _ } from 'svelte-i18n';
 import * as z from "zod/v4-mini";
 
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import { SubtitleEntry } from "../core/Subtitles.svelte";
 import { RichText } from "../core/RichText";

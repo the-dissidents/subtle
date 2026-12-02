@@ -1,6 +1,6 @@
 console.info('core/Subtitles loading');
 
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { SvelteMap } from "svelte/reactivity";
 import { Filter, type MetricFilter } from "./Filter";
 import { AlignMode, type LabelType } from "./Labels";

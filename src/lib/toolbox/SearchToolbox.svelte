@@ -49,7 +49,7 @@ KeybindingManager.register(SearchCommands);
 
 <script lang="ts">
 import { Basic } from '../Basic';
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import { SubtitleEntry, type SubtitleStyle } from '../core/Subtitles.svelte';
 import { LABEL_TYPES, type LabelType } from "../core/Labels";

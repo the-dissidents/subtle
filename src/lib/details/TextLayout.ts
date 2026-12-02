@@ -1,6 +1,6 @@
 import * as Color from "colorjs.io/fn";
 import type { RichText, RichTextAttr, RichTextNode } from "../core/RichText";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 type CSSStyle = {
     fillStyle: string,

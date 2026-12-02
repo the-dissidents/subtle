@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Debug } from "./Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { newMetricFilter, MetricFilterMethods, Metrics, type SimpleMetricFilter, type MetricFilter, MetricFilterDefaultMethods, type MetricContext, METRIC_CONTEXTS, type MetricFilterMethodName, type MetricType } from "./core/Filter";
 import { type SubtitleStyle } from "./core/Subtitles.svelte";
 import { type LabelType } from "./core/Labels";

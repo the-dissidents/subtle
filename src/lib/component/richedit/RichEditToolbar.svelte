@@ -1,6 +1,6 @@
 <script lang="ts">
   import RichEdit from "./RichEdit.svelte";
-  import { Debug } from "../../Debug";
+  import { Debug } from "@the_dissidents/tauri-debug";
   import { RichTextSchema } from "./Schema";
 
   import type { SvelteHTMLElements } from "svelte/elements";

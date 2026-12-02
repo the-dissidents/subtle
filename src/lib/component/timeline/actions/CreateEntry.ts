@@ -1,5 +1,5 @@
 import type { SubtitleEntry, SubtitleStyle } from "$lib/core/Subtitles.svelte";
-import { Debug } from "$lib/Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Editing } from "$lib/frontend/Editing";
 import { ChangeType, Source } from "$lib/frontend/Source.svelte";
 import { get } from "svelte/store";
