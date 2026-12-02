@@ -6,7 +6,7 @@ use getset::{CopyGetters, Getters};
 use log::{debug, warn};
 use num_traits::ToPrimitive;
 
-use crate::media::{aggregation_tree::AggregationTree, demux, frame, internal::{check, MediaError}, units};
+use crate::media::{demux, frame, internal::{check, MediaError}, units};
 
 #[derive(Getters, CopyGetters)]
 pub struct Decoder {
@@ -44,7 +44,7 @@ impl Decoder {
             warn!("create_audio_base: time_base = {timebase} but rate = {}", codec.rate());
         }
 
-        let estimated_length = 
+        let estimated_length =
             units::Timestamp::from_seconds(demuxer.duration(), timebase)
             .0.to_usize().unwrap();
 
@@ -176,7 +176,7 @@ impl Player {
                 decoder.sample_rate()
             )
         ))?;
-        Ok(Self { 
+        Ok(Self {
             resampler,
             frames: VecDeque::new()
         })
@@ -191,7 +191,9 @@ pub struct Sampler {
     resampler: resampling::Context,
     start_time: units::Seconds,
     sample_per_second: usize,
-    intensities: AggregationTree<f32, fn(f32, f32) -> f32>,
+    capacity: usize,
+    cur_index: Option<usize>,
+    cur_peak: f32,
 
     data: Option<SamplerDeltaData>,
 }
@@ -228,8 +230,6 @@ impl Sampler {
             .div_ceil(decoder.sample_rate() as usize)
             .saturating_mul(sample_per_second);
 
-        let intensities = AggregationTree::new(capacity, f32::max as fn(f32, f32) -> f32, f32::NAN);
-
         let start_time = decoder.stream_info().start_time_seconds();
 
         debug!("audio::Sampler::create: capacity={capacity}, sps={sample_per_second}, start_time={start_time}");
@@ -238,7 +238,9 @@ impl Sampler {
             resampler,
             start_time,
             sample_per_second,
-            intensities,
+            capacity,
+            cur_index: None,
+            cur_peak: 0.0,
             data: None,
         })
     }
@@ -246,11 +248,78 @@ impl Sampler {
     pub fn get_delta(&mut self) -> Option<SamplerDeltaData> {
         std::mem::take(&mut self.data)
     }
+
+    fn record_samples(&mut self, frame_time: units::Seconds, rate: f64, data: &[f32]) {
+        if data.is_empty() || rate <= 0.0 || self.capacity == 0 {
+            return;
+        }
+
+        let sps_f64 = self.sample_per_second as f64;
+        let base_pos = sps_f64 * (frame_time.0 - self.start_time.0);
+        if !base_pos.is_finite() || base_pos < 0.0 {
+            return;
+        }
+
+        let start_index = base_pos as usize;
+        if start_index >= self.capacity {
+            return;
+        }
+
+        let sd = self.data.get_or_insert_with(|| SamplerDeltaData {
+            start_index,
+            start_time: frame_time,
+            end_time: frame_time,
+            intensity: Vec::new(),
+        });
+
+        let inv_rate = 1.0 / rate;
+        let sps_over_rate = sps_f64 * inv_rate;
+
+        let mut index = start_index;
+        let mut sum = if self.cur_index == Some(index) {
+            self.cur_peak
+        } else {
+            0.0
+        };
+
+        for (i, &sample) in data.iter().enumerate() {
+            let new_index = (base_pos + (i as f64) * sps_over_rate) as usize;
+            if new_index != index {
+                let expected_next = sd.start_index + sd.intensity.len();
+                if expected_next > index {
+                    if index >= sd.start_index {
+                        let slot = &mut sd.intensity[index - sd.start_index];
+                        *slot = slot.max(sum);
+                    }
+                } else {
+                    if expected_next < index {
+                        sd.intensity.resize(index - sd.start_index, 0.0);
+                    }
+                    sd.intensity.push(sum);
+                    sd.end_time = units::Seconds(frame_time.0 + (i as f64) * inv_rate);
+                }
+
+                index = new_index;
+                if index >= self.capacity {
+                    self.cur_index = None;
+                    self.cur_peak = 0.0;
+                    return;
+                }
+                sum = 0.0;
+            }
+            sum = sum.max(sample.abs());
+        }
+
+        self.cur_index = Some(index);
+        self.cur_peak = sum;
+    }
 }
 
 impl AudioSink for Sampler {
     fn clear(&mut self) {
         self.data = None;
+        self.cur_index = None;
+        self.cur_peak = 0.0;
     }
 
     fn is_empty(&self) -> bool {
@@ -258,77 +327,63 @@ impl AudioSink for Sampler {
     }
 
     fn process(&mut self, frame: frame::Audio) -> Result<(), MediaError> {
-        let sample_per_second_f64 = self.sample_per_second.to_f64().unwrap();
-        let start_index_signed = 
-            (sample_per_second_f64 * (frame.meta.time.0 - self.start_time.0))
-            .to_isize().unwrap();
-
-        if start_index_signed < 0 {
-            // ignore out-of-bound data
-            return Ok(());
-        }
-
-        let start_index = start_index_signed.to_usize().unwrap();
-        if start_index > self.intensities.length {
-            // ignore out-of-bound data
-            return Ok(());
-        }
-
-        // Lazily init delta container
-        if self.data.is_none() {
-            self.data = Some(SamplerDeltaData {
-                start_index,
-                start_time: frame.meta.time,
-                end_time: frame.meta.time,
-                intensity: Vec::new(),
-            });
-        }
-
-        let sd = self.data.as_mut().unwrap();
         let mut processed = frame::AudioData::empty();
         check!(self.resampler.run(&frame.decoded, &mut processed))?;
-
         let data: &[f32] = processed.plane(0);
-        let mut index = start_index;
-        let mut sum = self.intensities.at(index);
-        let rate: f64 = processed.rate().into();
-
-        for (i, sample) in data.iter().enumerate() {
-            let delta_time = i.to_f64().unwrap() / rate;
-            let new_index = 
-                (sample_per_second_f64 * 
-                    (frame.meta.time.0 - self.start_time.0 + delta_time))
-                .to_usize().unwrap();
-
-            if new_index != index {
-                self.intensities.set(&[sum], index);
-
-                let expected_next = sd.start_index + sd.intensity.len();
-                if expected_next > index {
-                    if index >= sd.start_index {
-                        sd.intensity[index - sd.start_index] = sum;
-                    }
-                } else {
-                    if expected_next < index {
-                        // warn!("audio::Sampler::process: {expected_next} < {index}; filling with 0s");
-                    }
-                    while sd.start_index + sd.intensity.len() < index {
-                        sd.intensity.push(0.0);
-                    }
-                    sd.intensity.push(sum);
-                    sd.end_time = units::Seconds(frame.meta.time.0 + delta_time);
-                }
-                index = new_index;
-                if index >= self.intensities.length {
-                    return Ok(());
-                }
-                sum = self.intensities.at(index);
-            }
-
-            sum = sum.max(sample.abs());
-        }
-
-        self.intensities.set(&[sum], index);
+        self.record_samples(frame.meta.time, f64::from(processed.rate()), data);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_sampler(sps: usize, capacity: usize) -> Sampler {
+        let resampler = software::resampler(
+            (format::Sample::F32(format::sample::Type::Packed), ChannelLayout::MONO, 1000),
+            (format::Sample::F32(format::sample::Type::Packed), ChannelLayout::MONO, 1000),
+        )
+        .unwrap();
+        Sampler {
+            resampler,
+            start_time: units::Seconds(0.0),
+            sample_per_second: sps,
+            capacity,
+            cur_index: None,
+            cur_peak: 0.0,
+            data: None,
+        }
+    }
+
+    #[test]
+    fn flat_accumulator_carries_peak_across_frame_boundaries() {
+        let mut s = test_sampler(100, 1000);
+        let mut f1 = vec![0.1f32; 15];
+        f1[3] = -0.6;
+        f1[12] = 0.9;
+        s.record_samples(units::Seconds(0.0), 1000.0, &f1);
+
+        let f2 = vec![0.2f32; 10];
+        s.record_samples(units::Seconds(0.015), 1000.0, &f2);
+
+        let delta = s.get_delta().unwrap();
+        assert_eq!(delta.start_index, 0);
+        assert_eq!(delta.intensity.len(), 2);
+        assert!((delta.intensity[0] - 0.6).abs() < 1e-6);
+        assert!((delta.intensity[1] - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn flat_accumulator_respects_capacity_and_clear() {
+        let mut s = test_sampler(100, 2);
+        let samples = vec![0.5f32; 40];
+        s.record_samples(units::Seconds(0.0), 1000.0, &samples);
+        let delta = s.get_delta().unwrap();
+        assert_eq!(delta.intensity.len(), 2);
+
+        s.clear();
+        assert!(s.is_empty());
+        assert_eq!(s.cur_index, None);
     }
 }

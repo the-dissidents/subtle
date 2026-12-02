@@ -79,6 +79,7 @@ pub enum MediaEvent<'a> {
     },
     #[serde(rename_all = "camelCase")]
     NoResult {},
+    #[expect(unused)]
     #[serde(rename_all = "camelCase")]
     SampleDone {
         audio: Option<audio::SamplerDeltaData>,
@@ -536,7 +537,7 @@ pub async fn sample_automatic(
     id: i32, target_working_time_ms: u64,
     state: State<'_, Arc<Mutex<PlaybackRegistry>>>,
     channel: Channel<MediaEvent<'static>>,
-) -> Result<(), ()> {
+) -> Result<ipc::Response, ()> {
     let state = Arc::clone(&state);
     let channel = channel.clone();
 
@@ -561,11 +562,7 @@ pub async fn sample_automatic(
                     } else {
                         None
                     };
-                send(&channel, MediaEvent::SampleDone {
-                    audio, video,
-                    is_eof: !has_next
-                });
-                Ok(())
+                Ok(pack_sample_result(audio.as_ref(), video.as_ref(), !has_next))
             }
             Err(e) => {
                 send_error!(&channel, e.to_string());
@@ -576,6 +573,67 @@ pub async fn sample_automatic(
     .await
     .map_err(|_| ())
     .flatten()
+}
+
+/**
+ * Binary layout for `sample_automatic`:
+ *  flags       : u8   (bit 0: has_audio, bit 1: has_video, bit 2: is_eof)
+ *  reserved    : [u8; 3]
+ *  [if has_audio]:
+ *    start_index : u32
+ *    length      : u32
+ *    start_time  : f64
+ *    end_time    : f64
+ *    intensity   : [f32; length] (little-endian raw f32 bytes, 4-byte aligned)
+ *  [if has_video]:
+ *    start_time  : f64
+ *    end_time    : f64
+ *    kf_count    : u32
+ *    reserved    : u32
+ *    keyframes   : [(time: f64, byte_pos: i64); kf_count]
+ */
+fn pack_sample_result(
+    audio: Option<&audio::SamplerDeltaData>,
+    video: Option<&video::SamplerDeltaData>,
+    is_eof: bool,
+) -> ipc::Response {
+    let audio_bytes = audio.map_or(0, |a| 24 + a.intensity.len() * 4);
+    let video_bytes = video.map_or(0, |v| 24 + v.keyframes.len() * 16);
+    let mut buf = Vec::with_capacity(4 + audio_bytes + video_bytes);
+
+    let flags: u8 =
+        u8::from(audio.is_some())
+        | (u8::from(video.is_some()) << 1)
+        | (u8::from(is_eof) << 2);
+    buf.push(flags);
+    buf.extend_from_slice(&[0u8; 3]);
+
+    if let Some(a) = audio {
+        buf.extend_from_slice(&u32::try_from(a.start_index).unwrap().to_le_bytes());
+        buf.extend_from_slice(&u32::try_from(a.intensity.len()).unwrap().to_le_bytes());
+        buf.extend_from_slice(&a.start_time.0.to_le_bytes());
+        buf.extend_from_slice(&a.end_time.0.to_le_bytes());
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                a.intensity.as_ptr().cast::<u8>(),
+                a.intensity.len() * 4,
+            )
+        };
+        buf.extend_from_slice(bytes);
+    }
+
+    if let Some(v) = video {
+        buf.extend_from_slice(&v.start_time.0.to_le_bytes());
+        buf.extend_from_slice(&v.end_time.0.to_le_bytes());
+        buf.extend_from_slice(&u32::try_from(v.keyframes.len()).unwrap().to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        for &(time, pos) in &v.keyframes {
+            buf.extend_from_slice(&time.0.to_le_bytes());
+            buf.extend_from_slice(&(pos as i64).to_le_bytes());
+        }
+    }
+
+    ipc::Response::new(buf)
 }
 
 fn work(
