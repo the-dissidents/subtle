@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "local-deps": "pnpm --dir ../tauri-utils --filter @the_dissidents/local-deps build && node ../tauri-utils/packages/local-deps/dist/index.js"
   },
   "dependencies": {
     "@js-sdsl/ordered-map": "^4.4.2",
