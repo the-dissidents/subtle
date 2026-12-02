@@ -214,6 +214,8 @@ export class TimelineRenderer {
 		if (this.layout.scale < minScale || this.layout.scale > 500)
 			await this.layout.setScale(this.layout.scale);
 		this.#renderStaticLayer(ctx);
+		if (this.layout.requestedSampler)
+			this.layout.scheduleSampler();
 		this.#renderCursor(ctx);
 		this.#renderLeftColumn(ctx);
 
@@ -352,8 +354,6 @@ export class TimelineRenderer {
 			}
 		}
 
-		if (this.layout.requestedSampler)
-			this.layout.scheduleSampler();
 	}
 
 	#getTick(scale: number): [small: number, nMed: number, nBig: number] {
