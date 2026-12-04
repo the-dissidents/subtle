@@ -24,7 +24,22 @@ type MediaEventHandler<key extends MediaEventKey> = (data: MediaEventData[key]) 
 
 export type VideoStatus = MediaEventData['videoStatus'];
 export type AudioStatus = MediaEventData['audioStatus'];
-export type SampleResult = MediaEventData['sampleDone'];
+export type AudioSampleDelta = {
+    startIndex: number,
+    startTime: number,
+    endTime: number,
+    intensity: ArrayLike<number>
+};
+export type VideoSampleDelta = {
+    keyframes: Array<[number, number]>,
+    startTime: number,
+    endTime: number
+};
+export type SampleResult = {
+    audio: AudioSampleDelta | null,
+    video: VideoSampleDelta | null,
+    isEof: boolean
+};
 export type BackendSubtitleData = MediaEventData['subtitleData'];
 
 function createChannel(
@@ -287,18 +302,67 @@ export class MMedia {
         this.#outSize = [width, height];
     }
 
+    #readSampleResult(data: ArrayBuffer): SampleResult {
+        const view = new BinaryReader(data);
+        const flags = view.readU32();
+
+        const hasAudio = (flags & 1) !== 0;
+        const hasVideo = (flags & 2) !== 0;
+        const isEof = (flags & 4) !== 0;
+
+        let audio: AudioSampleDelta | null = null;
+        if (hasAudio) {
+            const startIndex = view.readU32();
+            const length = view.readU32();
+            const startTime = view.readF64();
+            const endTime = view.readF64();
+            const intensity = view.readF32Array(length, { copy: false });
+            audio = { startIndex, startTime, endTime, intensity };
+        }
+
+        let video: VideoSampleDelta | null = null;
+        if (hasVideo) {
+            const startTime = view.readF64();
+            const endTime = view.readF64();
+            const kfCount = view.readU32();
+            view.readU32();
+            const keyframes: Array<[number, number]> = new Array(kfCount);
+            for (let i = 0; i < kfCount; i++) {
+                const time = view.readF64();
+                const pos = view.readI64();
+                keyframes[i] = [time, pos];
+            }
+            video = { keyframes, startTime, endTime };
+        }
+
+        return { audio, video, isEof };
+    }
+
     async sampleAutomatic(targetWorkingTimeMs: number): Promise<SampleResult> {
         Debug.assert(!this.#destroyed);
         Debug.assert(this.#currentJobs == 0);
-        let channel: Channel<MediaEvent> | undefined;
         this.#currentJobs += 1;
         try {
-            return await new Promise<SampleResult>((resolve, reject) => {
-                channel = createChannel('sampleAutomatic', {
-                    sampleDone: (data) => resolve(data)
-                }, reject);
-                void invoke('sample_automatic', { id: this.id, targetWorkingTimeMs, channel });
-            });
+            let channelError: string | undefined;
+            const channel = new Channel<MediaEvent>();
+            channel.onmessage = (msg) => {
+                if (msg.event === 'debug')
+                    void Debug.info(msg.data.message);
+                else if (msg.event === 'runtimeError')
+                    channelError = 'runtimeError: ' + msg.data.what;
+                else if (msg.event === 'invalidId')
+                    channelError = 'invalid media ID referenced';
+            };
+            try {
+                const buf = await invoke<ArrayBuffer>('sample_automatic', {
+                    id: this.id, targetWorkingTimeMs, channel
+                });
+                return this.#readSampleResult(buf);
+            } catch (err) {
+                if (channelError)
+                    throw new MediaError(channelError, 'sampleAutomatic');
+                throw err;
+            }
         } finally {
             this.#currentJobs -= 1;
         }

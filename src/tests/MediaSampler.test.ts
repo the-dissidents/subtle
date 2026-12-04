@@ -163,4 +163,25 @@ describe('MediaSampler', () => {
         expect(sampler.isSampling).toBe(false);
         expect(media.calls).toBe(3);
     });
+
+    test('tracks retry cooldowns independently per region and exposes isRegionThrottled', async () => {
+        const media = new FakeMedia();
+        media.silent = true;
+        const sampler = make(media);
+
+        await sampler.startSampling(1, 2);
+        expect(sampler.isRegionThrottled(1)).toBe(true);
+        expect(sampler.isRegionThrottled(15)).toBe(false);
+
+        // A second unfillable region should not evict the first region's cooldown
+        await sampler.startSampling(15, 16);
+        expect(sampler.isRegionThrottled(1)).toBe(true);
+        expect(sampler.isRegionThrottled(15)).toBe(true);
+
+        // A third unthrottled region can still be sampled once data becomes available
+        media.silent = false;
+        await sampler.startSampling(20, 25);
+        expect(isSampled(sampler, 20)).toBe(true);
+        expect(sampler.isRegionThrottled(20)).toBe(false);
+    });
 });

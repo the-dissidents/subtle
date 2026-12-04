@@ -341,34 +341,59 @@ export class TimelineLayout {
     }
 
     const resolution = s.intensityResolution;
-    const i = Math.max(0, Math.floor((left - s.startTime) * resolution)),
-          i_end = Math.ceil((right - s.startTime) * resolution);
+    const i = Math.max(0, Math.floor((left - s.startTime) * resolution));
+    const i_end = Math.ceil((right - s.startTime) * resolution);
     const subarray = s.intensityData(1, i, i_end);
-    const gapStart = subarray.findIndex((x, i) =>
-      i < subarray.length - 1 && isNaN(x) && isNaN(subarray[i+1]));
 
-    if (!Playback.isPlaying || gapStart >= 0)
-      this.requestedSampler = false;
-    if (gapStart < 0) return;
+    let scan = 0;
+    let chosenStart: number | null = null;
+    let chosenEnd = 0;
+    let sawAnyGap = false;
 
-    const gapEnd = subarray.findIndex((x, i) => i > gapStart && !isNaN(x));
+    while (scan < subarray.length - 1) {
+      let gapStart = -1;
+      for (let k = scan; k < subarray.length - 1; k++) {
+        if (isNaN(subarray[k]) && isNaN(subarray[k + 1])) {
+          gapStart = k;
+          break;
+        }
+      }
+      if (gapStart < 0) break;
+      sawAnyGap = true;
 
-    let start = (gapStart + i) / resolution + s.startTime;
-    let end = gapEnd > 0
-      ? (gapEnd + i) / resolution + s.startTime
-      : right + PRELOAD_MARGIN;
+      let gapEnd = -1;
+      for (let k = gapStart + 2; k < subarray.length; k++) {
+        if (!isNaN(subarray[k])) {
+          gapEnd = k;
+          break;
+        }
+      }
 
-    if (start < s.startTime)
-      start = s.startTime;
-    if (end > Playback.duration + s.startTime)
-      end = Playback.duration + s.startTime;
-    if (end == start) return;
-    if (end < start) {
-      void Debug.debug(start, '>', end);
-      return;
+      let start = (gapStart + i) / resolution + s.startTime;
+      let end = gapEnd > 0
+        ? (gapEnd + i) / resolution + s.startTime
+        : right + PRELOAD_MARGIN;
+
+      if (start < s.startTime)
+        start = s.startTime;
+      if (end > Playback.duration + s.startTime)
+        end = Playback.duration + s.startTime;
+
+      if (end > start && !s.isRegionThrottled(start)) {
+        chosenStart = start;
+        chosenEnd = end;
+        break;
+      }
+
+      if (gapEnd < 0) break;
+      scan = gapEnd + 1;
     }
 
-    void s.startSampling(start, end);
+    if (!Playback.isPlaying || sawAnyGap)
+      this.requestedSampler = false;
+    if (chosenStart === null) return;
+
+    void s.startSampling(chosenStart, chosenEnd);
     this.manager.requestRender();
   }
 }
