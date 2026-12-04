@@ -10,7 +10,3 @@ allowBuilds:
   '@parcel/watcher': true
   es5-ext: true
   esbuild: true
-
-overrides:
-  '@the_dissidents/tauri-debug': file:../tauri-utils/packages/debug
-  '@the_dissidents/tauri-keybinding': file:../tauri-utils/packages/keybinding
