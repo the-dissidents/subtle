@@ -4,7 +4,7 @@ import { get } from "svelte/store";
 import type { TimelineInput } from "../Input.svelte";
 import type { TimelineLayout } from "../Layout";
 import { TimelineAction } from "./TimelineAction";
-import { ChangeType, Source } from "$lib/frontend/Source";
+import { ChangeType, Source } from "$lib/frontend/Source.svelte";
 import { _ } from "svelte-i18n";
 
 export class CreateChannel extends TimelineAction {

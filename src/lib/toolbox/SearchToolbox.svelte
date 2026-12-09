@@ -49,7 +49,7 @@ KeybindingManager.register(SearchCommands);
 
 <script lang="ts">
 import { Basic } from '../Basic';
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import { SubtitleEntry, type SubtitleStyle } from '../core/Subtitles.svelte';
 import { LABEL_TYPES, type LabelType } from "../core/Labels";
@@ -57,7 +57,7 @@ import { Filter, type MetricFilter } from '../core/Filter';
 import { RichText } from '../core/RichText';
 
 import { Editing, Selection, SelectMode } from '../frontend/Editing';
-import { ChangeCause, ChangeType, Source } from '../frontend/Source';
+import { ChangeCause, ChangeType, Source } from '../frontend/Source.svelte';
 
 import FilterEdit from '../FilterEdit.svelte';
 import StyleSelect from '../StyleSelect.svelte';

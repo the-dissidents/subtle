@@ -1,4 +1,4 @@
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import type { Diagnostic } from "../Common";
 
 import { unwrapFunctionStore, _ } from 'svelte-i18n';

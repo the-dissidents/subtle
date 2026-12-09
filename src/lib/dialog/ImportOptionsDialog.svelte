@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { Subtitles } from "../core/Subtitles.svelte";
 import type { MergePosition, MergeStyleBehavior, MergeStyleSelection, MergeOptions } from "../core/SubtitleUtil.svelte";
-import { Source } from '../frontend/Source';
+import { Source } from '../frontend/Source.svelte';
 import { ConfigRow, ConfigTable } from '@the_dissidents/svelte-ui';
 import DialogBase from '../DialogBase.svelte';
 import StyleSelect from '../StyleSelect.svelte';
@@ -166,7 +166,8 @@ let overrideMetadata = $state(false);
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
 .duplicate:not([disabled]) {
-  background-color: lightcoral;
+  @include error-background;
 }
 </style>

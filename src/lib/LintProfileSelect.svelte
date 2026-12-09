@@ -5,7 +5,7 @@
   import { PencilIcon, SaveIcon, Trash2Icon } from "@lucide/svelte";
   import { Popup } from "@the_dissidents/svelte-ui";
   import { showInputPopup, showConfirmationPopup } from "@the_dissidents/svelte-ui";
-  import { Debug } from "./Debug";
+  import { Debug } from "@the_dissidents/tauri-debug";
 
   const { value, onChange, allowManage }: {
     value: LintProfile,

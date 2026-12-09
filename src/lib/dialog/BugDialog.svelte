@@ -40,19 +40,9 @@ onMount(async () => {
 </DialogBase>
 
 <style lang='scss'>
-  @media (prefers-color-scheme: light) {
-    :global(.bugs code) {
-      background-color: var(--uchu-blue-1);
-    }
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :global(.bugs code) {
-      background-color: var(--uchu-blue-8);
-    }
-  }
-
+@use "../../util.scss" as *;
   :global(.bugs code) {
+    @include colors(background-color, v(uchu-blue-1), v(uchu-blue-8));
     margin-left: 2px;
     margin-right: 2px;
     border-radius: 0.5lh;

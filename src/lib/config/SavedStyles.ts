@@ -1,6 +1,6 @@
 import { Memorized } from "../config/MemorizedValue.svelte";
 import { type SerializedSubtitleStyle, SubtitleStyle } from "../core/Subtitles.svelte";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 class MemorizedStyles extends Memorized<SerializedSubtitleStyle[], SubtitleStyle[]> {
     constructor(protected key: string) {

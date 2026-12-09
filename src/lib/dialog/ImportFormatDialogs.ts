@@ -3,7 +3,7 @@ import type { SubtitleParser } from "../core/formats/Format";
 import { ASSParser, type ASSParseMessage } from "../core/formats/ASS.svelte";
 import type { SRTParseMessage, SRTParser } from "../core/formats/SRT.svelte";
 import { STLParser, type STLParseMessage } from "../core/formats/STL.svelte";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import type { JSONParseMessage, JSONParser } from "../core/JSON.svelte";
 import { openDialog } from "../DialogOutlet.svelte";

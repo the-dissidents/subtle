@@ -150,19 +150,19 @@ pub async fn resolve_family(name: &str) -> Result<Option<ResolvedFontFamily>, ta
     let name = name.to_string();
     async_runtime::spawn_blocking(move || {
         let source = SystemSource::new();
-        if let Ok(f) = source.select_family_by_name(&name) {
-            if let Some(resolved) = load_family(f) {
-                return Some(resolved);
-            }
+        if let Ok(f) = source.select_family_by_name(&name)
+            && let Some(resolved) = load_family(f)
+        {
+            return Some(resolved);
         }
-        if let Ok(handle) = source.select_by_postscript_name(&name) {
-            if let Some(face) = load_handle(&handle) {
-                let family_name = face.family_name.clone();
-                return Some(ResolvedFontFamily {
-                    faces: vec![face],
-                    family_name,
-                });
-            }
+        if let Ok(handle) = source.select_by_postscript_name(&name)
+            && let Some(face) = load_handle(&handle)
+        {
+            let family_name = face.family_name.clone();
+            return Some(ResolvedFontFamily {
+                faces: vec![face],
+                family_name,
+            });
         }
         None
     })

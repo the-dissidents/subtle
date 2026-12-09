@@ -82,8 +82,9 @@ $effect(() => {
   }}/>
 
 <style lang='scss'>
+@use "../util.scss" as *;
   .timestamp {
-    font-family: var(--monospaceFontFamily);
+    font-family: v(monospaceFontFamily);
     text-align: center;
     box-sizing: border-box;
   }

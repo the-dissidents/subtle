@@ -6,7 +6,7 @@ import { CommandBinding, KeybindingManager } from "../../frontend/Keybinding";
 
 import { _, unwrapFunctionStore } from 'svelte-i18n';
 import { Utils } from "../../frontend/Utils";
-import { ChangeCause } from "../../frontend/Source";
+import { ChangeCause } from "../../frontend/Source.svelte";
 const $_ = unwrapFunctionStore(_);
 
 export const TableConfig = new PublicConfigGroup(

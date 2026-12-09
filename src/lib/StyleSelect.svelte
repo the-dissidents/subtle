@@ -1,9 +1,9 @@
 <script lang="ts">
 import { onDestroy } from "svelte";
 import type { SubtitleStyle } from "./core/Subtitles.svelte";
-import { ChangeType, Source } from "./frontend/Source";
+import { ChangeType, Source } from "./frontend/Source.svelte";
 import { EventHost } from "@the_dissidents/svelte-ui";
-  import { Debug } from "./Debug";
+  import { Debug } from "@the_dissidents/tauri-debug";
 
 interface Props {
   disabled?: boolean,

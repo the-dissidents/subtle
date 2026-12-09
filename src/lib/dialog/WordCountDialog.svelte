@@ -1,6 +1,6 @@
 <script lang="ts">
 import DialogBase from '../DialogBase.svelte';
-import { Source } from '../frontend/Source';
+import { Source } from '../frontend/Source.svelte';
 import { Selection } from '../frontend/Editing';
 import { RichText } from '../core/RichText';
 import type { SubtitleStyle } from '../core/Subtitles.svelte';
@@ -173,6 +173,7 @@ onMount(async () => {
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   .container {
     min-width: 20em;
 
@@ -189,8 +190,9 @@ onMount(async () => {
   }
 
   fieldset {
-    border-radius: 2px;
-    border: 1px solid gray;
+    border-radius: v(border-radius-small);
+    border: 1px solid;
+    @include colorvars(border-color, box-border);
     padding: 5px 10px 10px 7px;
   }
 

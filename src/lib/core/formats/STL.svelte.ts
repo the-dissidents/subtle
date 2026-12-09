@@ -10,7 +10,7 @@ import { type SubtitleParser } from "./Format";
 import { RichText } from "../RichText";
 import { Formatter } from "./Formatter";
 import { ISO6937Decoder } from "../../details/ISO6937";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 // ---------------------------------------------------------------------------
 // Enums / constants

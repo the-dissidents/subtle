@@ -1,7 +1,7 @@
 <script lang="ts">
 import { SubtitleEntry, SubtitleStyle } from '../core/Subtitles.svelte';
 import { type LabelType } from "../core/Labels";
-import { ChangeType, Source } from '../frontend/Source';
+import { ChangeType, Source } from '../frontend/Source.svelte';
 
 import DialogBase from '../DialogBase.svelte';
 import LabelSelect from '../LabelSelect.svelte';
@@ -11,7 +11,7 @@ import { _ } from 'svelte-i18n';
 import { onMount } from 'svelte';
 import { type AlignmentResult, alignSubtitles, DefaultAlignmentOptions, ZAlignmentOptions } from '$lib/details/Align';
 import { Memorized } from '$lib/config/MemorizedValue.svelte';
-import { Debug } from '$lib/Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 import StyleSelect from '$lib/StyleSelect.svelte';
 import { Selection } from '$lib/frontend/Editing';
 

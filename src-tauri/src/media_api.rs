@@ -4,7 +4,7 @@ extern crate ffmpeg_next as ffmpeg;
 
 use crate::media::audio::{AudioSink, AudioSinkKind};
 use crate::media::internal::MediaError;
-use crate::media::video::{VideoSink, VideoSinkKind};
+use crate::media::video::VideoSession;
 use crate::media::{accel, audio, demux, frame, session, subtitles, units, video};
 
 use log::warn;
@@ -79,6 +79,7 @@ pub enum MediaEvent<'a> {
     },
     #[serde(rename_all = "camelCase")]
     NoResult {},
+    #[expect(unused)]
     #[serde(rename_all = "camelCase")]
     SampleDone {
         audio: Option<audio::SamplerDeltaData>,
@@ -147,7 +148,7 @@ pub fn media_status(id: i32, state: State<Arc<Mutex<PlaybackRegistry>>>, channel
         None => -1,
     };
     let video_index = match session.video() {
-        Some((d, _)) => d.stream_info().index().to_i32().unwrap(),
+        Some(v) => v.stream_info().index().to_i32().unwrap(),
         None => -1,
     };
     send(
@@ -170,7 +171,7 @@ pub fn video_set_size(
     let mut ap = state.lock().unwrap();
     let Some(session) =
         ap.table.get_mut(&id) else { return send_invalid_id(&channel) };
-    let Some((_, VideoSinkKind::Player(c))) =
+    let Some(VideoSession::Player(_, c)) =
         session.video_mut() else { return send(&channel, MediaEvent::NoStream {}) };
 
     match c.set_output_size((width, height)) {
@@ -216,10 +217,10 @@ pub fn open_video(
         ap.table.get_mut(&id) else { return send_invalid_id(&channel) };
 
     let index = (video_id > 0).then_some(video_id as usize);
-    let (d, _) = match session.open_video_player(index, accel) {
+    let VideoSession::Player(d, _) = (match session.open_video_player(index, accel) {
         Ok(()) => session.video().unwrap(),
         Err(e) => return send_error!(&channel, e.to_string()),
-    };
+    }) else { unreachable!() };
 
     log::debug!("open_video: {id} {video_id}");
 
@@ -246,20 +247,20 @@ pub fn open_video_sampler(
         ap.table.get_mut(&id) else { return send_invalid_id(&channel) };
 
     let index = (video_id > 0).then_some(video_id as usize);
-    let (d, _) = match session.open_video_sampler(index) {
+    let VideoSession::Sampler(s) = (match session.open_video_sampler(index) {
         Ok(()) => session.video().unwrap(),
         Err(e) => return send_error!(&channel, e.to_string()),
-    };
+    }) else { unreachable!() };
 
     log::debug!("open_video_sampler: {id} {video_id}");
 
     send(&channel, MediaEvent::VideoStatus {
-        index: d.stream_info().index(),
-        framerate: d.framerate().into(),
-        is_vfr: d.is_vfr(),
-        start_time: d.stream_info().start_time_seconds(),
-        sample_aspect_ratio: d.sample_aspect_ratio().into(),
-        size: d.original_size()
+        index: s.stream_info().index(),
+        framerate: s.framerate().into(),
+        is_vfr: s.is_vfr(),
+        start_time: s.stream_info().start_time_seconds(),
+        sample_aspect_ratio: s.sample_aspect_ratio().into(),
+        size: s.original_size()
     });
     send_done(&channel);
 }
@@ -460,8 +461,8 @@ pub fn skip_until(
     if let Some((_, s)) = session.audio_mut() {
         s.clear();
     }
-    if let Some((_, s)) = session.video_mut() {
-        s.clear();
+    if let Some(v) = session.video_mut() {
+        v.clear();
     }
 
     let mut last_audio: Option<frame::Audio> = None;
@@ -480,7 +481,7 @@ pub fn skip_until(
         }
 
         if session.audio().as_ref().is_none_or(|(_, s)| !s.is_empty())
-            && session.video().as_ref().is_none_or(|(_, s)| !s.is_empty())
+            && session.video().as_ref().is_none_or(|v| !v.is_empty())
         {
             break;
         }
@@ -536,7 +537,7 @@ pub async fn sample_automatic(
     id: i32, target_working_time_ms: u64,
     state: State<'_, Arc<Mutex<PlaybackRegistry>>>,
     channel: Channel<MediaEvent<'static>>,
-) -> Result<(), ()> {
+) -> Result<ipc::Response, ()> {
     let state = Arc::clone(&state);
     let channel = channel.clone();
 
@@ -556,16 +557,12 @@ pub async fn sample_automatic(
                         None
                     };
                 let video =
-                    if let Some((_, VideoSinkKind::Sampler(s))) = session.video_mut() {
+                    if let Some(VideoSession::Sampler(s)) = session.video_mut() {
                         s.get_delta()
                     } else {
                         None
                     };
-                send(&channel, MediaEvent::SampleDone {
-                    audio, video,
-                    is_eof: !has_next
-                });
-                Ok(())
+                Ok(pack_sample_result(audio.as_ref(), video.as_ref(), !has_next))
             }
             Err(e) => {
                 send_error!(&channel, e.to_string());
@@ -578,6 +575,67 @@ pub async fn sample_automatic(
     .flatten()
 }
 
+/**
+ * Binary layout for `sample_automatic`:
+ *  flags       : u8   (bit 0: has_audio, bit 1: has_video, bit 2: is_eof)
+ *  reserved    : [u8; 3]
+ *  [if has_audio]:
+ *    start_index : u32
+ *    length      : u32
+ *    start_time  : f64
+ *    end_time    : f64
+ *    intensity   : [f32; length] (little-endian raw f32 bytes, 4-byte aligned)
+ *  [if has_video]:
+ *    start_time  : f64
+ *    end_time    : f64
+ *    kf_count    : u32
+ *    reserved    : u32
+ *    keyframes   : [(time: f64, byte_pos: i64); kf_count]
+ */
+fn pack_sample_result(
+    audio: Option<&audio::SamplerDeltaData>,
+    video: Option<&video::SamplerDeltaData>,
+    is_eof: bool,
+) -> ipc::Response {
+    let audio_bytes = audio.map_or(0, |a| 24 + a.intensity.len() * 4);
+    let video_bytes = video.map_or(0, |v| 24 + v.keyframes.len() * 16);
+    let mut buf = Vec::with_capacity(4 + audio_bytes + video_bytes);
+
+    let flags: u8 =
+        u8::from(audio.is_some())
+        | (u8::from(video.is_some()) << 1)
+        | (u8::from(is_eof) << 2);
+    buf.push(flags);
+    buf.extend_from_slice(&[0u8; 3]);
+
+    if let Some(a) = audio {
+        buf.extend_from_slice(&u32::try_from(a.start_index).unwrap().to_le_bytes());
+        buf.extend_from_slice(&u32::try_from(a.intensity.len()).unwrap().to_le_bytes());
+        buf.extend_from_slice(&a.start_time.0.to_le_bytes());
+        buf.extend_from_slice(&a.end_time.0.to_le_bytes());
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                a.intensity.as_ptr().cast::<u8>(),
+                a.intensity.len() * 4,
+            )
+        };
+        buf.extend_from_slice(bytes);
+    }
+
+    if let Some(v) = video {
+        buf.extend_from_slice(&v.start_time.0.to_le_bytes());
+        buf.extend_from_slice(&v.end_time.0.to_le_bytes());
+        buf.extend_from_slice(&u32::try_from(v.keyframes.len()).unwrap().to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        for &(time, pos) in &v.keyframes {
+            buf.extend_from_slice(&time.0.to_le_bytes());
+            buf.extend_from_slice(&(pos as i64).to_le_bytes());
+        }
+    }
+
+    ipc::Response::new(buf)
+}
+
 fn work(
     session: &mut session::Session, target_working_time_ms: u64
 ) -> Result<bool, MediaError> {
@@ -588,7 +646,7 @@ fn work(
         session.try_process()?;
         if start_time.elapsed() >= target_working_time {
             if session.audio().is_none_or(|(_, s)| !s.is_empty())
-            || session.video().is_none_or(|(_, s)| !s.is_empty())
+            || session.video().is_none_or(|v| !v.is_empty())
             {
                 return Ok(true);
             }
@@ -622,7 +680,7 @@ fn send_frames(
         };
 
     let video =
-        if let Some((_, VideoSinkKind::Player(s))) = session.video_mut() {
+        if let Some(VideoSession::Player(_, s)) = session.video_mut() {
             if s.is_empty() && let Some(f) = last_video {
                 s.process(f)?;
             }
@@ -709,7 +767,7 @@ pub fn get_keyframe_before(
     let ap = state.lock().unwrap();
     let Some(session) =
         ap.table.get(&id) else { return send_invalid_id(&channel) };
-    let Some((_, VideoSinkKind::Sampler(s))) =
+    let Some(VideoSession::Sampler(s)) =
         session.video() else { return send(&channel, MediaEvent::NoStream {}) };
 
     if let Some((time, byte_pos)) = s.get_keyframe_before(time) {
@@ -729,7 +787,7 @@ pub fn get_frame_before(
     let ap = state.lock().unwrap();
     let Some(session) =
         ap.table.get(&id) else { return send_invalid_id(&channel) };
-    let Some((_, VideoSinkKind::Sampler(s))) =
+    let Some(VideoSession::Sampler(s)) =
         session.video() else { return send(&channel, MediaEvent::NoStream {}) };
 
     if let Some((time, byte_pos)) = s.get_frame_before(time) {
@@ -752,7 +810,7 @@ pub fn test_performance(
         session::Session::create(std::path::Path::new(&path)).unwrap();
     session.open_video_player(None, hwaccel).unwrap();
     session.open_audio_player(None).unwrap();
-    if let Some((_, VideoSinkKind::Player(x))) = session.video_mut() {
+    if let Some(VideoSession::Player(_, x)) = session.video_mut() {
         x.set_output_size((768, 432)).unwrap();
     }
     log::info!("reading frames");
@@ -763,7 +821,7 @@ pub fn test_performance(
     while i < 10000 {
         session.try_process().unwrap();
         session.try_feed().unwrap();
-        if let Some((_, VideoSinkKind::Player(x))) = session.video_mut() {
+        if let Some(VideoSession::Player(_, x)) = session.video_mut() {
             let d = x.get_delta();
             i += d.len();
             iv += d.len();

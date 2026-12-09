@@ -3,15 +3,17 @@ import type { ResolvedFontFace } from '../bindings/ResolvedFontFace';
 import type { SubsetResult } from '../bindings/SubsetResult';
 import { type SubtitleStyle } from '../core/Subtitles.svelte';
 import { ASSWriter } from '../core/formats/ASS.svelte';
-import { ASSString } from '../core/formats/ASSString';
-import { Source } from '../frontend/Source';
+import { type CompatibilityEncodingId } from '../core/Compatibility';
+import { Source } from '../frontend/Source.svelte';
 import { Interface } from '../frontend/Interface';
+import { Compatibility } from '../frontend/Compatibility.svelte';
 
 import { Fonts } from '../Fonts';
 import { MAPI } from '../API';
-import { Debug } from '../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import DialogBase from '../DialogBase.svelte';
+import ExportCompatibilityOptions from './ExportCompatibilityOptions.svelte';
 import { Tooltip } from '@the_dissidents/svelte-ui';
 
 import { CircleAlertIcon, CircleCheckIcon, CircleQuestionMarkIcon, CircleXIcon, InfoIcon, MessageSquareMoreIcon,  } from '@lucide/svelte';
@@ -30,49 +32,28 @@ let inner: DialogBase;
 onMount(async () => {
   let subs = Source.subs;
   let map = new Map<string, number>();
-  const inlineFontNames = new Set<string>();
   for (const entry of subs.entries) {
-    for (const [style, rt] of entry.texts) {
+    for (const [style, _] of entry.texts)
       map.set(style.name, (map.get(style.name) ?? 0) + 1);
-      if (Array.isArray(rt)) {
-        for (const part of rt) {
-          if (typeof part === 'string') continue;
-          const matched = ASSString.findMatchingInlineStyle(part.attrs, style, subs.styles);
-          if (matched)
-            map.set(matched.name, (map.get(matched.name) ?? 0) + 1);
-          for (const attr of part.attrs) {
-            if (typeof attr === 'object' && attr.type === 'font' && attr.value)
-              inlineFontNames.add(attr.value);
-          }
-        }
-      }
-    }
   }
   styles = subs.styles.map(
     (x) => ({style: x, count: map.get(x.name) ?? 0, use: !x.hidden}));
 
   fonts.clear();
-  const ensureFont = async (fontName: string, styleName?: string) => {
-    if (fonts.has(fontName)) {
-      if (styleName) fonts.get(fontName)!.styles.add(styleName);
-    } else {
+  for (const s of styles) if (s.style.font) {
+    if (fonts.has(s.style.font))
+      fonts.get(s.style.font)!.styles.add(s.style.name);
+    else {
       const obj = $state({
         used: true,
-        face: (await Fonts.getFamily(fontName))?.[0] ?? undefined,
-        styles: new Set(styleName ? [styleName] : []),
-        inlineOnly: !styleName,
+        face: (await Fonts.getFamily(s.style.font))?.[0] ?? undefined,
+        styles: new Set([s.style.name]),
         subset: {
           type: 'none'
         }
       } satisfies FontSetting);
-      fonts.set(fontName, obj);
+      fonts.set(s.style.font, obj);
     }
-  };
-  for (const s of styles) if (s.style.font) {
-    await ensureFont(s.style.font, s.style.name);
-  }
-  for (const fontName of inlineFontNames) {
-    await ensureFont(fontName);
   }
   update();
 
@@ -80,7 +61,8 @@ onMount(async () => {
   if (btn !== 'ok')
     return close();
 
-  const writer = new ASSWriter(Source.subs);
+  const writer = new ASSWriter(Source.subs)
+    .useStyles(styles.filter((x) => x.use && x.count > 0).map((x) => x.style));
   for (const [name, setting] of fonts)
     if (setting.used && setting.subset.type == 'ok')
       writer.embeddFontData(
@@ -88,14 +70,13 @@ onMount(async () => {
         setting.subset.result.encoded
       );
 
-  await Interface.askExportFile('ass', () => writer.toString());
+  await Interface.askExportFile('ass', () => writer.toString(), encoding);
   close();
 });
 
 type FontSetting = {
   used: boolean,
   styles: Set<string>,
-  inlineOnly?: boolean,
   face?: ResolvedFontFace,
   subset: SubsetState
 };
@@ -115,9 +96,21 @@ type SubsetState = {
 let styles: {style: SubtitleStyle, count: number, use: boolean}[] = $state([]);
 const fonts = new SvelteMap<string, FontSetting>();
 
+let encoding = $state<CompatibilityEncodingId | null>(Source.subs.compatibilityMode);
+
+/**
+ * The text that the export will produce (font embedding only adds ASCII attachment
+ * lines), so that the compatibility check sees exactly the same characters.
+ */
+const exportText = $derived(new ASSWriter(Source.subs)
+  .useStyles(styles.filter((x) => x.use && x.count > 0).map((x) => x.style))
+  .toString());
+const check = $derived(Compatibility.checkText(encoding, exportText));
+const blocked = $derived(check.state == 'loading' || check.state == 'unsupported');
+
 function update() {
   for (const [_, s] of fonts)
-    s.used = Boolean(s.inlineOnly);
+    s.used = false;
 
   for (const s of styles)
     if (s.use && s.count > 0 && s.style.font) {
@@ -126,35 +119,17 @@ function update() {
     }
 }
 
-async function handleSubsetButton(fontName: string, setting: FontSetting) {
+async function handleSubsetButton(setting: FontSetting) {
   if (!setting.face) return;
 
   switch (setting.subset.type) {
     case 'none': {
       setting.subset = { type: 'working' };
       let text = '';
-      for (const entry of Source.subs.entries) {
-        for (const [style, rt] of entry.texts) {
-          if (typeof rt === 'string') {
-            if (setting.styles.has(style.name)) text += rt;
-          } else {
-            for (const part of rt) {
-              if (typeof part === 'string') {
-                if (setting.styles.has(style.name)) text += part;
-              } else {
-                const fontAttr = part.attrs.find(
-                  (a): a is { type: 'font', value: string } => typeof a === 'object' && a.type === 'font'
-                );
-                if (fontAttr) {
-                  if (fontAttr.value === fontName) text += part.content;
-                } else if (setting.styles.has(style.name)) {
-                  text += part.content;
-                }
-              }
-            }
-          }
-        }
-      }
+      for (const entry of Source.subs.entries)
+        for (const [style, rt] of entry.texts)
+          if (setting.styles.has(style.name))
+            text += typeof rt === 'string' ? rt : rt.map((x) => typeof x === 'string' ? x : x.content).join('');
 
       try {
         const result = await MAPI.subsetEncode(setting.face.url, setting.face.index, text);
@@ -176,7 +151,16 @@ async function handleSubsetButton(fontName: string, setting: FontSetting) {
 
 </script>
 
-<DialogBase bind:this={inner} maxWidth="50em">
+<DialogBase bind:this={inner} maxWidth="50em"
+  buttons={[{
+    name: 'cancel',
+    localizedName: () => $_('cancel')
+  }, {
+    name: 'ok',
+    localizedName: () => $_('ok'),
+    disabled: () => blocked
+  }]}
+>
   {#snippet header()}
     <h4>{$_('exportassdialog.header')}</h4>
   {/snippet}
@@ -209,6 +193,8 @@ async function handleSubsetButton(fontName: string, setting: FontSetting) {
       <p style="font-size: 90%; margin: 5px;">
         {$_('exportassdialog.format-d')}
       </p>
+
+      <ExportCompatibilityOptions bind:encoding {check} />
     </div>
 
     <div class='vlayout rightpane'>
@@ -246,7 +232,7 @@ async function handleSubsetButton(fontName: string, setting: FontSetting) {
               <input type='checkbox' class="button"
                 disabled={!setting.face || setting.subset.type == 'working'}
                 checked={setting.subset.type == 'ok'}
-                onchange={() => handleSubsetButton(name, setting)}/>
+                onchange={() => handleSubsetButton(setting)}/>
 
               {setting.face
                 ? (setting.subset.type == 'ok' ? $_('exportassdialog.remove-embedding')
@@ -345,6 +331,7 @@ async function handleSubsetButton(fontName: string, setting: FontSetting) {
 </DialogBase>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   .stylename {
     min-width: 100px;
   }
@@ -378,7 +365,7 @@ async function handleSubsetButton(fontName: string, setting: FontSetting) {
         font-weight: normal;
         padding: 0 0.2em 0 0.2em;
         font-size: 90%;
-        color: gray;
+        @include muted;
         line-height: 1.5;
         text-align: justify;
       }
@@ -396,16 +383,16 @@ async function handleSubsetButton(fontName: string, setting: FontSetting) {
 
     :global(.lucide) {
       display: inline;
-      color: var(--uchu-orange-6);
+      @include warning-text;
       vertical-align: text-bottom;
       max-height: 1.2em;
       stroke-width: 1.5px;
     }
     :global(.error .lucide) {
-      color: red;
+      @include error-text;
     }
     :global(.ok .lucide) {
-      color: green;
+      @include success-text;
     }
   }
 </style>

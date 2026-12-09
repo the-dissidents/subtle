@@ -1,8 +1,8 @@
 import { CanvasManager } from "../../CanvasManager";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import type { Positioning, SubtitleEntry } from "../../core/Subtitles.svelte";
 import { Playback } from "../../frontend/Playback";
-import { ChangeType, Source } from "../../frontend/Source";
+import { ChangeType, Source } from "../../frontend/Source.svelte";
 import { SubtitleRenderer } from "./SubtitleRenderer";
 import { MediaConfig } from "./Config";
 

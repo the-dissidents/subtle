@@ -1,0 +1,6 @@
+{
+  "packages": {
+    "@the_dissidents/tauri-debug": "../tauri-utils/packages/debug",
+    "@the_dissidents/tauri-keybinding": "../tauri-utils/packages/keybinding"
+  }
+}

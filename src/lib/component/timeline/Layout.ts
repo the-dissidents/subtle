@@ -1,16 +1,20 @@
 import { MMedia } from "../../API";
 import { CanvasManager } from "../../CanvasManager";
-import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
-import { ChangeType, Source } from "../../frontend/Source";
-import { Debug } from "../../Debug";
-import { Playback } from "../../frontend/Playback";
+
 import { DebugConfig, InterfaceConfig } from "../../config/Groups";
 import { TimelineConfig } from "./Config";
-import { EventHost } from "@the_dissidents/svelte-ui";
+
 import { MediaSampler } from "./MediaSampler";
 import { TimelineHandle } from "./Input.svelte";
-import { get } from "svelte/store";
+
 import { RichText } from "../../core/RichText";
+import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
+import { ChangeType, Source } from "../../frontend/Source.svelte";
+import { Playback } from "../../frontend/Playback";
+
+import { Debug } from '@the_dissidents/tauri-debug';
+import { EventHost } from "@the_dissidents/svelte-ui";
+import { get } from "svelte/store";
 
 const PRELOAD_MARGIN = 10;
 const CURSOR_SAFE_AREA_RIGHT_MARGIN = 50;
@@ -162,14 +166,12 @@ export class TimelineLayout {
   // TODO: cache it
   get maxPosition() {
     return Playback.loaded && Playback.player !== null
-      ? Playback.player.endTime + 20
+      ? Playback.endTime + 20
       : Math.max(0, ...Source.subs.entries.map((x) => x.end)) + 20;
   }
 
   get minPosition() {
-    return Playback.player !== null
-      ? Playback.player.startTime
-      : 0;
+    return Math.max(0, Playback.player?.startTime ?? 0);
   }
 
   get positionSpan() {
@@ -326,8 +328,9 @@ export class TimelineLayout {
     if (!Playback.sampler) return;
     const s = Playback.sampler;
 
-    const left = this.offset;
-    const right = this.offset + this.width / this.scale;
+    // The sampler works in media time, while the timeline is in subtitle time.
+    const left = this.offset + Playback.offset;
+    const right = this.offset + this.width / this.scale + Playback.offset;
     if (s.isSampling) {
       if (s.sampleProgress + PRELOAD_MARGIN < left) {
         void Debug.trace('cancelling', s.sampleProgress);
@@ -338,34 +341,59 @@ export class TimelineLayout {
     }
 
     const resolution = s.intensityResolution;
-    const i = Math.max(0, Math.floor((left - s.startTime) * resolution)),
-          i_end = Math.ceil((right - s.startTime) * resolution);
+    const i = Math.max(0, Math.floor((left - s.startTime) * resolution));
+    const i_end = Math.ceil((right - s.startTime) * resolution);
     const subarray = s.intensityData(1, i, i_end);
-    const gapStart = subarray.findIndex((x, i) =>
-      i < subarray.length - 1 && isNaN(x) && isNaN(subarray[i+1]));
 
-    if (!Playback.isPlaying || gapStart >= 0)
-      this.requestedSampler = false;
-    if (gapStart < 0) return;
+    let scan = 0;
+    let chosenStart: number | null = null;
+    let chosenEnd = 0;
+    let sawAnyGap = false;
 
-    const gapEnd = subarray.findIndex((x, i) => i > gapStart && !isNaN(x));
+    while (scan < subarray.length - 1) {
+      let gapStart = -1;
+      for (let k = scan; k < subarray.length - 1; k++) {
+        if (isNaN(subarray[k]) && isNaN(subarray[k + 1])) {
+          gapStart = k;
+          break;
+        }
+      }
+      if (gapStart < 0) break;
+      sawAnyGap = true;
 
-    let start = (gapStart + i) / resolution + s.startTime;
-    let end = gapEnd > 0
-      ? (gapEnd + i) / resolution + s.startTime
-      : right + PRELOAD_MARGIN;
+      let gapEnd = -1;
+      for (let k = gapStart + 2; k < subarray.length; k++) {
+        if (!isNaN(subarray[k])) {
+          gapEnd = k;
+          break;
+        }
+      }
 
-    if (start < s.startTime)
-      start = s.startTime;
-    if (end > Playback.duration + s.startTime)
-      end = Playback.duration + s.startTime;
-    if (end == start) return;
-    if (end < start) {
-      void Debug.debug(start, '>', end);
-      return;
+      let start = (gapStart + i) / resolution + s.startTime;
+      let end = gapEnd > 0
+        ? (gapEnd + i) / resolution + s.startTime
+        : right + PRELOAD_MARGIN;
+
+      if (start < s.startTime)
+        start = s.startTime;
+      if (end > Playback.duration + s.startTime)
+        end = Playback.duration + s.startTime;
+
+      if (end > start && !s.isRegionThrottled(start)) {
+        chosenStart = start;
+        chosenEnd = end;
+        break;
+      }
+
+      if (gapEnd < 0) break;
+      scan = gapEnd + 1;
     }
 
-    void s.startSampling(start, end);
+    if (!Playback.isPlaying || sawAnyGap)
+      this.requestedSampler = false;
+    if (chosenStart === null) return;
+
+    void s.startSampling(chosenStart, chosenEnd);
     this.manager.requestRender();
   }
 }

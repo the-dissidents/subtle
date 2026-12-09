@@ -1,12 +1,12 @@
 import type { CanvasManager } from "../../CanvasManager";
 import { Basic } from "../../Basic";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import { SubtitleEntry, type SubtitleStyle } from "../../core/Subtitles.svelte";
 import { InputConfig } from "../../config/Groups";
 
 import type { TranslatedWheelEvent } from "../../frontend/Frontend";
-import { Source, ChangeCause } from "../../frontend/Source";
+import { Source, ChangeCause } from "../../frontend/Source.svelte";
 import { Playback } from "../../frontend/Playback";
 import { Editing, Selection, SelectMode } from "../../frontend/Editing";
 import { Memorized } from "../../config/MemorizedValue.svelte";

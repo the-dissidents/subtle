@@ -1,9 +1,9 @@
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import type { CanvasManager } from "../../CanvasManager";
 import { SubtitleEntry } from "../../core/Subtitles.svelte";
 
 import { Editing, getSelectMode, Selection, SelectMode } from "../../frontend/Editing";
-import { ChangeCause, Source } from "../../frontend/Source";
+import { ChangeCause, Source } from "../../frontend/Source.svelte";
 import { Playback } from "../../frontend/Playback";
 import { Frontend } from "../../frontend/Frontend";
 

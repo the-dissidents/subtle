@@ -148,6 +148,7 @@
     "change-style": "更改样式",
     "combine-by-matching-time": "合并时间相近的条目",
     "combine-dtw": "智能合并",
+    "compatibility": "编辑兼容模式",
     "custom-alignment": "编辑对齐方式",
     "delete-channel": "删除频道",
     "delete-style": "删除样式",
@@ -276,6 +277,9 @@
     "overall": "整体",
     "time-modification-index": "时间轴改动占比",
     "title": "对比报告"
+  },
+  "compatlint": {
+    "unsupported-character": "“{char}”（U+{code}）无法用 {encoding} 表示"
   },
   "config": {
     "arrow-navigation-type": "上下方向键选择设置",
@@ -438,6 +442,8 @@
   "encodingdialog": {
     "conclusion": "选择一个编码，检查预览，确认正确后单击“确定”将文件转换为UTF-8。",
     "confidence": "置信度",
+    "enable-compatibility": "同时启用 {encoding} 兼容模式",
+    "enable-compatibility-d": "编辑时会标出 {encoding} 无法表示的字符；导出时将保持该编码。",
     "encoding": "编码",
     "header": "您打开的文件似乎使用了不寻常的编码格式",
     "info": "这些过时或罕见的编码在现代设备上可能会导致问题。为了打开这个文件，我们可以尝试将它转换为现代格式（通常很准确，除非文件完全无效）。如有疑问请咨询专家。",
@@ -470,7 +476,11 @@
     "working": "正在嵌入……"
   },
   "exportdialog": {
+    "checking-characters": "正在检查该编码能够表示的字符……",
     "combine-strategy": "合并策略",
+    "compatibility-mode": "兼容模式",
+    "compatibility-mode-d": "文件将以此编码保存；选择“无”则以 UTF-8 保存。",
+    "compatibility-mode-none": "不使用兼容模式",
     "copy-to-clipboard": "复制到剪贴板",
     "file-format": "文件格式",
     "format-d": "注意：字幕的一部分样式信息（例如字体、字号和位置）将会丢失",
@@ -488,6 +498,7 @@
     "srt": "SRT",
     "style": "样式",
     "tab-delimited": "Tab分隔文本（可复制进Excel）",
+    "unsupported-characters": "{encoding} 无法表示以下 {n} 个字符：",
     "usage": "使用量",
     "use-ass": "ASS格式",
     "use-html": "HTML格式"
@@ -640,6 +651,7 @@
     "audio-stream-current": "（当前音频）",
     "bug": "报告问题",
     "close-video": "关闭",
+    "compatibility-mode": "兼容模式",
     "configuration": "配置",
     "export": "导出",
     "export-ass": "导出ASS",
@@ -749,6 +761,9 @@
     "waiting-for-chord-after-pressing": "已按下 {key}，等待下一个键…"
   },
   "ok": "确认",
+  "preview": {
+    "playback-speed": "播放倍速"
+  },
   "ppty": {
     "add-to-project": "添加到项目",
     "adjust-framerate": "调轴",
@@ -763,6 +778,8 @@
     "language": "语言",
     "match-video-framerate": "设为视频帧率",
     "match-video-resolution": "设为视频分辨率",
+    "playback-offset": "播放时间偏移",
+    "playback-offset-d": "相对于字幕时间轴平移播放所用的媒体时间，单位为秒。媒体时间等于字幕时间加上此值，因此正值表示媒体比字幕超前。此设置只影响播放和预览，不会改变字幕条目的时间。",
     "remove-all-unused": "删除所有未使用的样式",
     "resolution": "分辨率",
     "scaling": "缩放",

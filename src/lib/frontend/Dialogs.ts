@@ -6,7 +6,7 @@ import { KeybindingManager } from "./Keybinding";
 import { _, unwrapFunctionStore } from 'svelte-i18n';
 import { openDialog } from "../DialogOutlet.svelte";
 import { Dialog } from "../dialog";
-import { Source } from "./Source";
+import { Source } from "./Source.svelte";
 import { Selection } from "./Editing";
 const $_ = unwrapFunctionStore(_);
 

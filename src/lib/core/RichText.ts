@@ -1,5 +1,5 @@
 import * as z from "zod/v4-mini";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 // import { ZColor } from "./Serialization";
 
 import { zx } from '@traversable/zod';
@@ -12,10 +12,6 @@ export const ZRtAttr = z.union([
     z.object({
         type: z.literal('size'),
         value: z.number()
-    }),
-    z.object({
-        type: z.literal('font'),
-        value: z.string()
     }),
     // z.object({
     //     type: z.literal('color'),

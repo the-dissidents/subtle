@@ -148,6 +148,7 @@
     "change-style": "change style",
     "combine-by-matching-time": "combine by matching time",
     "combine-dtw": "smart combine",
+    "compatibility": "edit compatibility mode",
     "custom-alignment": "edit custom alignment",
     "delete-channel": "delete channel",
     "delete-style": "delete style",
@@ -276,6 +277,9 @@
     "overall": "overall",
     "time-modification-index": "time modification index",
     "title": "Compare report"
+  },
+  "compatlint": {
+    "unsupported-character": "“{char}” (U+{code}) cannot be represented in {encoding}"
   },
   "config": {
     "arrow-navigation-type": "arrow navigation preference",
@@ -438,6 +442,8 @@
   "encodingdialog": {
     "conclusion": "Choose an encoding, check the preview for correctness, then click 'ok' to convert the file to UTF-8 for use in modern applications.",
     "confidence": "Confidence",
+    "enable-compatibility": "Also enable {encoding} compatibility mode",
+    "enable-compatibility-d": "While editing, characters that {encoding} cannot represent will be flagged; exporting keeps the document within that encoding.",
     "encoding": "Encoding",
     "header": "The file you're opening seems to be using an unusual encoding format.",
     "info": "These formats can cause problems on today's devices. In order to open the file, we can try to convert it to the modern encoding. The estimation of formats is usually very accurate, unless the file is simply invalid; but when in doubt, consult an expert.",
@@ -470,7 +476,11 @@
     "working": "Working..."
   },
   "exportdialog": {
+    "checking-characters": "Checking which characters this encoding can represent...",
     "combine-strategy": "combine strategy",
+    "compatibility-mode": "Use compatibility mode for",
+    "compatibility-mode-d": "The file is saved in this encoding. Choosing 'none' saves it as UTF-8.",
+    "compatibility-mode-none": "None (UTF-8)",
     "copy-to-clipboard": "copy to clipboard",
     "file-format": "File format",
     "format-d": "Note: some style information (such as font, font size, and position) will be lost.",
@@ -488,6 +498,7 @@
     "srt": "SRT",
     "style": "Style",
     "tab-delimited": "tab-delimited",
+    "unsupported-characters": "{encoding} cannot represent {n, plural, one{# character} other{# characters}}:",
     "usage": "Usage",
     "use-ass": "ASS-like",
     "use-html": "HTML-like"
@@ -639,6 +650,7 @@
     "audio-stream-current": "(current)",
     "bug": "Report bugs",
     "close-video": "close",
+    "compatibility-mode": "Compatibility mode",
     "configuration": "configuration",
     "export": "export",
     "export-ass": "export ASS",
@@ -748,6 +760,9 @@
     "waiting-for-chord-after-pressing": "waiting for chord following {key} ..."
   },
   "ok": "ok",
+  "preview": {
+    "playback-speed": "Playback speed"
+  },
   "ppty": {
     "add-to-project": "add to project",
     "adjust-framerate": "adjust",
@@ -762,6 +777,8 @@
     "language": "language",
     "match-video-framerate": "set to match video",
     "match-video-resolution": "set to match video",
+    "playback-offset": "playback offset",
+    "playback-offset-d": "Shift the media time used for playback relative to the subtitle timeline, in seconds. The media time is the subtitle time plus this value, so positive values make the media run ahead of the subtitles. This only affects playback and preview, never cue timestamps.",
     "remove-all-unused": "remove all unused",
     "resolution": "resolution",
     "scaling": "scaling",

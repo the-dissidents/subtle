@@ -2,7 +2,6 @@ import { MMedia, type AudioStatus, type ReadonlyVideoFrameData } from "../../API
 import { Basic } from "../../Basic";
 import type { CanvasManager } from "../../CanvasManager";
 import { InterfaceConfig } from "../../config/Groups";
-import { Debug } from "../../Debug";
 import { Mutex } from "../../details/Mutex";
 import { Playback } from "../../frontend/Playback";
 import { Audio } from "./Audio";
@@ -10,6 +9,8 @@ import { MediaConfig } from "./Config";
 import { AsyncEventHost, EventHost } from "@the_dissidents/svelte-ui";
 import { PlayerBuffer, type SeekOptions } from "./PlayerBuffer";
 import { barPlot } from "$lib/details/DebugPlot";
+
+import { Debug } from '@the_dissidents/tauri-debug';
 
 const DAMPING = 0.5;
 const N_LATENCY = 100;
@@ -155,6 +156,14 @@ export class MediaPlayer {
         await this.#buffer.audio.setVolume(value);
     }
 
+    get playbackRate() {
+        return this.#buffer.audio.playbackRate;
+    }
+
+    async setPlaybackRate(value: number) {
+        await this.#buffer.audio.setPlaybackRate(value);
+    }
+
     async #drawFrame(frame: ReadonlyVideoFrameData) {
         const ctx = this.#bufCtx;
         const [w, h] = this.manager.physicalSize;
@@ -252,7 +261,7 @@ export class MediaPlayer {
                     return -1;
                 case "waiting_for_clock": {
                     this.#diag.waitForAudio += 1;
-                    return data.earliest - clock;
+                    return (data.earliest - clock) / this.playbackRate;
                 }
                 case "ok": {
                     const frame = data.frame;
@@ -267,10 +276,12 @@ export class MediaPlayer {
                         // ???
                         return 0;
                     }
-                    let delay = Math.max(0, targetTime - newClock);
-                    if (delay > 2 / framerate) {
+                    const rate = this.playbackRate;
+                    let delay = Math.max(0, (targetTime - newClock) / rate);
+                    const maxDelay = (2 / framerate) / rate;
+                    if (delay > maxDelay) {
                         await Debug.warn(`presentNext: delay too long:`, delay);
-                        delay = 2 / framerate;
+                        delay = maxDelay;
                     }
                     return delay;
                 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Debug } from '../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 import { KeybindingManager, type CommandBinding } from '../frontend/Keybinding';
 import type { UICommand } from '../frontend/CommandBase';
 import DialogBase from '../DialogBase.svelte';
@@ -121,7 +121,7 @@ locale.subscribe(() => refresh = !refresh);
         {#snippet addrow()}
           <td>
             <!-- add -->
-            <button class="add" aria-label='add' onclick={async () => {
+            <button aria-label='add' onclick={async () => {
               const result = await openDialog(KeybindingInputDialog, cmd, null);
               if (result) {
                 cmd.bindings.push(result);
@@ -135,8 +135,8 @@ locale.subscribe(() => refresh = !refresh);
           <td colspan="2"></td>
         {/snippet}
 
-        <tr class="rowhead">
-          <td rowspan={lines+1}>
+        <tr class="row">
+          <td rowspan={lines+1} class="rowhead">
             <!-- refresh -->
             <button aria-label="reset"
               disabled={isDefault(cmd)}
@@ -147,8 +147,8 @@ locale.subscribe(() => refresh = !refresh);
               }}
             ><RefreshCwIcon /></button>
           </td>
-          <td rowspan={lines+1}>{cmd.name}</td>
-          <td rowspan={lines+1}>
+          <td rowspan={lines+1} class="rowhead">{cmd.name}</td>
+          <td rowspan={lines+1} class="rowhead">
             {#if cmd.type == 'menu'}
               <MenuIcon />
             {:else if cmd.type == 'dialog'}
@@ -176,27 +176,9 @@ locale.subscribe(() => refresh = !refresh);
 </DialogBase>
 
 <style lang='scss'>
-  @media (prefers-color-scheme: light) {
-    .error {
-      background-color: lightcoral;
-    }
-    .rowhead {
-      border-top: 1px solid var(--uchu-yin-3);
-    }
-    span.separator {
-      color: var(--uchu-yin-5);
-    }
-  }
-  @media (prefers-color-scheme: dark) {
-    .error {
-      background-color: var(--uchu-red-9);
-    }
-    .rowhead {
-      border-top: 1px solid var(--uchu-yin-7);
-    }
-    span.separator {
-      color: var(--uchu-yin-4);
-    }
+@use "../../util.scss" as *;
+  .error {
+    @include error-background;
   }
   table {
     font-size: 0.9rem;
@@ -215,8 +197,13 @@ locale.subscribe(() => refresh = !refresh);
       padding-top: 10px;
     }
   }
-  .rowhead {
-    vertical-align: top;
+  .row {
+    @include separator(border-top);
+
+    :global(.lucide) {
+      @include muted;
+      height: 0.9lh;
+    }
   }
   td.ctx {
     white-space: nowrap;
@@ -224,19 +211,14 @@ locale.subscribe(() => refresh = !refresh);
   .key {
     width: 100%;
     text-align: start;
-    box-shadow: none;
-  }
-  kbd {
-    font-family: var(--monospaceFontFamily);
-  }
-  .add {
-    box-shadow: none;
+    font-family: v(monospaceFontFamily);
   }
   div.ctxs {
     justify-content: start;
     justify-items: start;
   }
   span.separator {
+    @include muted;
     padding: 0 3px 0 3px;
   }
 </style>

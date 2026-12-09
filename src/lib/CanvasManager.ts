@@ -1,5 +1,5 @@
 import { InterfaceConfig } from "./config/Groups";
-import { Debug } from "./Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { translateWheelEvent, type TranslatedWheelEvent } from "./frontend/Frontend";
 import { theme } from "./Theming.svelte";
 import { EventHost, AsyncEventHost } from "@the_dissidents/svelte-ui";

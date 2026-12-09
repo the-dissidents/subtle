@@ -51,6 +51,21 @@ impl StreamInfo {
     pub fn start_time_seconds(&self) -> Seconds {
         self.start_time.to_seconds(self.timebase)
     }
+
+    #[cfg(test)]
+    pub fn new_for_test(
+        index: usize,
+        timebase: units::Rational,
+        start_time: units::Timestamp,
+    ) -> Self {
+        Self {
+            index,
+            timebase,
+            start_time,
+            byte_pos_can_update: true,
+            byte_pos: -1,
+        }
+    }
 }
 
 pub struct Demuxer {

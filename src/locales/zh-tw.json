@@ -148,6 +148,7 @@
     "change-style": "更改樣式",
     "combine-by-matching-time": "合併時間相近的項目",
     "combine-dtw": "智慧合併",
+    "compatibility": "編輯相容模式",
     "custom-alignment": "編輯對齊方式",
     "delete-channel": "刪除頻道",
     "delete-style": "刪除樣式",
@@ -276,6 +277,9 @@
     "overall": "整體",
     "time-modification-index": "時間軸改動佔比",
     "title": "對比報告"
+  },
+  "compatlint": {
+    "unsupported-character": "「{char}」（U+{code}）無法以 {encoding} 表示"
   },
   "config": {
     "arrow-navigation-type": "上下方向鍵選擇設定",
@@ -438,6 +442,8 @@
   "encodingdialog": {
     "conclusion": "選擇一個編碼，檢查預覽，確認正確後點擊「確定」將檔案轉換為 UTF-8。",
     "confidence": "置信度",
+    "enable-compatibility": "同時啟用 {encoding} 相容模式",
+    "enable-compatibility-d": "編輯時會標出 {encoding} 無法表示的字元；匯出時將維持該編碼。",
     "encoding": "編碼",
     "header": "您開啟的檔案似乎使用了不尋常的編碼格式",
     "info": "這些過時或罕見的編碼在現代裝置上可能會導致問題。為了開啟這個檔案，我們可以嘗試將它轉換為現代格式（通常很準確，除非檔案完全無效）。如有疑問請諮詢專家。",
@@ -470,7 +476,11 @@
     "working": "正在嵌入……"
   },
   "exportdialog": {
+    "checking-characters": "正在檢查該編碼能夠表示的字元……",
     "combine-strategy": "合併策略",
+    "compatibility-mode": "使用相容模式匯出為",
+    "compatibility-mode-d": "檔案將以此編碼儲存；選擇「無」則以 UTF-8 儲存。",
+    "compatibility-mode-none": "無（UTF-8）",
     "copy-to-clipboard": "複製到剪貼簿",
     "file-format": "檔案格式",
     "format-d": "注意：字幕的一部分樣式資訊（例如字型、字型大小和位置）將會遺失",
@@ -488,6 +498,7 @@
     "srt": "SRT",
     "style": "樣式",
     "tab-delimited": "Tab 分隔文字（可複製進 Excel）",
+    "unsupported-characters": "{encoding} 無法表示以下 {n} 個字元：",
     "usage": "使用量",
     "use-ass": "ASS 格式",
     "use-html": "HTML 格式"
@@ -580,7 +591,8 @@
     "any": "所有",
     "clear": "清除",
     "conflicts": "此快速鍵與以下命令衝突：\n{list}",
-    "context": {},
+    "context": {
+    },
     "contexts": "前後關聯",
     "input-keybinding-for-what": "輸入 {what} 的快速鍵",
     "press-a-key": "請按鍵",
@@ -638,6 +650,7 @@
     "audio-stream-current": "（目前音訊）",
     "bug": "回報問題",
     "close-video": "關閉",
+    "compatibility-mode": "相容模式",
     "configuration": "設定",
     "export": "匯出",
     "export-ass": "匯出 ASS",
@@ -747,6 +760,9 @@
     "waiting-for-chord-after-pressing": "已按下 {key}，等待下一個鍵…"
   },
   "ok": "確認",
+  "preview": {
+    "playback-speed": "播放倍速"
+  },
   "ppty": {
     "add-to-project": "新增到專案",
     "adjust-framerate": "調軸",
@@ -761,6 +777,8 @@
     "language": "語言",
     "match-video-framerate": "設為影片幀率",
     "match-video-resolution": "設為影片解析度",
+    "playback-offset": "播放時間偏移",
+    "playback-offset-d": "相對於字幕時間軸平移播放所用的媒體時間，單位為秒。媒體時間等於字幕時間加上此值，因此正值表示媒體比字幕超前。此設定只影響播放和預覽，不會改變字幕條目的時間。",
     "remove-all-unused": "移除所有未使用的樣式",
     "resolution": "解析度",
     "scaling": "縮放",

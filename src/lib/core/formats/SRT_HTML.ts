@@ -1,5 +1,5 @@
 import * as Color from "colorjs.io/fn";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { toASSColor } from "./ASS.svelte";
 import type { SubtitleStyle } from "../Subtitles.svelte";
 import { ASSString, type ASSStringWarnings } from "./ASSString";
@@ -40,10 +40,8 @@ function attrToTag(attr: RichTextAttr): Tag | [] {
         switch (attr.type) {
             case 'size':
                 return [];
-            case 'font':
-                return { start: `<font face="${attr.value}">`, end: '</font>' };
             default:
-                Debug.never(attr);
+                Debug.never(attr.type);
         }
     }
 }

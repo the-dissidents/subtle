@@ -1,0 +1,103 @@
+@use 'sass:list';
+@use 'sass:math';
+
+// Shorthand for `var(--#{$name})`.
+@function v($name) {
+  @return var(--#{$name});
+}
+
+// Appends `var(--#{$var})` to `$expr`, for shorthands like `border` or `box-shadow`.
+@function ve($expr, $var) {
+  @return list.append($expr, var(--#{$var}));
+}
+
+@mixin light {
+  @media (prefers-color-scheme: light) {
+    @content;
+  }
+}
+@mixin dark {
+  @media (prefers-color-scheme: dark) {
+    @content;
+  }
+}
+
+// Sets `$prop` to `var(--#{$prefix}-light)` / `var(--#{$prefix}-dark)`,
+// e.g. `@include colorvars(color, separator)`.
+@mixin colorvars($prop, $prefix) {
+  #{$prop}: var(--#{$prefix}-light);
+
+  @include dark {
+    #{$prop}: var(--#{$prefix}-dark);
+  }
+}
+
+// Sets `$prop` to `$light` in light mode and `$dark` in dark mode. Useful for
+// values assembled from multiple parts, e.g. `border` or `box-shadow`.
+@mixin colors($prop, $light, $dark) {
+  #{$prop}: $light;
+
+  @include dark {
+    #{$prop}: $dark;
+  }
+}
+
+// A full-width rule separating sections, using svelte-ui's separator colors.
+@mixin separator($prop: border-bottom, $style: solid, $width: 1px) {
+  @include colors($prop, #{$width} #{$style} v(separator-light), #{$width} #{$style} v(separator-dark));
+}
+
+// Secondary text: hints, notes, usage counters, placeholders, ...
+@mixin muted {
+  @include colorvars(color, h5-text);
+}
+
+// An error-ish background, e.g. for invalid input or duplicate names.
+@mixin error-background {
+  @include colors(background-color, v(uchu-red-2), v(uchu-red-9));
+}
+
+// An error-ish text color to be used on top of `error-background`.
+@mixin error-text {
+  @include colors(color, v(uchu-red-9), v(uchu-red-3));
+}
+
+// A success-ish text color.
+@mixin success-text {
+  @include colors(color, v(uchu-green-9), v(uchu-green-4));
+}
+
+// An informative text color.
+@mixin info-text {
+  @include colors(color, v(uchu-blue-9), v(uchu-blue-3));
+}
+
+// A warning-ish text color.
+@mixin warning-text {
+  @include colors(color, v(uchu-orange-7), v(uchu-orange-4));
+}
+
+// An inline `code` chip.
+@mixin code {
+  border-radius: v(border-radius-large);
+  padding: 0 3px;
+  @include colorvars(background-color, header-back);
+  @include colorvars(color, text);
+}
+
+// The transparency checkerboard used for colors with an alpha channel.
+@mixin checkerboard($size: 20px) {
+  @include colors(--checker-color, v(uchu-gray-4), v(uchu-yin-6));
+
+  background-image:
+    linear-gradient(45deg, var(--checker-color) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--checker-color) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--checker-color) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--checker-color) 75%);
+  background-size: $size $size;
+  background-position:
+    0 0,
+    0 math.div($size, 2),
+    math.div($size, 2) math.div($size, -2),
+    math.div($size, -2) 0;
+}

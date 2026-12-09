@@ -1,6 +1,6 @@
 import { Schema, Node, Mark } from "prosemirror-model";
 import type { RichText, RichTextAttr, RichTextNode } from "../../core/RichText";
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 function getAttr(a: RichTextAttr): Mark {
     if (typeof a == 'string') {
@@ -13,10 +13,8 @@ function getAttr(a: RichTextAttr): Mark {
     switch (a.type) {
         case 'size':
             return RichTextSchema.marks.changeSize.create({ value: a.value });
-        case 'font':
-            return RichTextSchema.marks.font.create({ value: a.value });
         default:
-            Debug.never(a);
+            Debug.never(a.type);
     }
 }
 
@@ -34,11 +32,6 @@ function toAttr(m: Mark): RichTextAttr {
         case "changeSize":
             return {
                 type: 'size',
-                value: m.attrs.value
-            };
-        case "font":
-            return {
-                type: 'font',
                 value: m.attrs.value
             };
         default:
@@ -81,7 +74,7 @@ export function toRichText(n: Node): RichTextNode[] {
 }
 
 export function fromRichText(t: RichText): Node {
-    return RichTextSchema.nodes.doc.create(null, 
+    return RichTextSchema.nodes.doc.create(null,
         Array.isArray(t) ? t.flatMap(getNode) : getNode(t));
 }
 
@@ -99,15 +92,19 @@ export const RichTextSchema = new Schema({
     },
     marks: {
         bold: {
+            parseDOM: [{ tag: 'b' }, { tag: 'strong' }],
             toDOM: () => ['b', 0]
         },
         italic: {
+            parseDOM: [{ tag: 'i' }, { tag: 'em' }],
             toDOM: () => ['i', 0]
         },
         underline: {
+            parseDOM: [{ tag: 'u' }],
             toDOM: () => ['u', 0]
         },
         strikethrough: {
+            parseDOM: [{ tag: 's' }, { tag: 'del' }],
             toDOM: () => ['s', 0]
         },
         changeSize: {
@@ -117,20 +114,28 @@ export const RichTextSchema = new Schema({
                     validate: (x) => typeof x === 'number' && x !== 100 && x > 0
                 }
             },
-            toDOM(mark) {
-                return ['span', { style: `font-size: ${mark.attrs.value * 100}%; line-height: 1;` }, 0]
-            },
-        },
-        font: {
-            inclusive: false,
-            attrs: {
-                value: {
-                    default: '',
-                    validate: (x) => typeof x === 'string' && x.length > 0
+            parseDOM: [
+                {
+                    tag: 'span[data-size]',
+                    getAttrs(dom) {
+                        const raw = dom.getAttribute('data-size');
+                        const value = raw ? Number.parseFloat(raw) : NaN;
+                        return Number.isFinite(value) && value > 0 && value !== 100 ? { value } : false;
+                    }
+                },
+                {
+                    tag: 'span',
+                    getAttrs(dom) {
+                        const raw = dom.style.fontSize?.trim();
+                        if (!raw || !raw.endsWith('%')) return false;
+                        const pct = Number.parseFloat(raw.slice(0, -1));
+                        const value = pct / 100;
+                        return Number.isFinite(value) && value > 0 && value !== 100 ? { value } : false;
+                    }
                 }
-            },
+            ],
             toDOM(mark) {
-                return ['span', { style: `font-family: ${mark.attrs.value};` }, 0]
+                return ['span', { 'data-size': String(mark.attrs.value), style: `font-size: ${mark.attrs.value * 100}%; line-height: 1;` }, 0]
             },
         },
     }

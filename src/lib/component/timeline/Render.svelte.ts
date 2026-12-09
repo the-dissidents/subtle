@@ -7,7 +7,7 @@ import { Basic } from "../../Basic";
 import { TimelineConfig } from "./Config";
 import { type TimelineInput } from "./Input.svelte";
 import { hook } from "../../details/Hook.svelte";
-import { Source } from "../../frontend/Source";
+import { Source } from "../../frontend/Source.svelte";
 import { Editing } from "$lib/frontend/Editing";
 
 const HEADER_BACK       = $derived(theme.isDark ? 'hsl(0deg 0% 20%/50%)' : 'hsl(0deg 0% 75%/50%)');
@@ -141,16 +141,17 @@ export class TimelineRenderer {
 			Math.floor(resolution / this.layout.scale / devicePixelRatio));
 		const step = 2 ** Math.floor(Math.log2(pointsPerPixel));
 
+		const mediaStart = Playback.startTime;
 		const start = Math.max(0, Math.floor(
-			(this.layout.offset - this.layout.minPosition)
+			(this.layout.offset - mediaStart)
 				* resolution / step));
 		const end = Math.ceil(
-			(this.layout.offset - this.layout.minPosition + this.layout.width / this.layout.scale)
+			(this.layout.offset - mediaStart + this.layout.width / this.layout.scale)
 				* resolution / step);
 		const data = tree(step, start, end);
 
 		const width_v = step / resolution * this.layout.scale;
-		const offset = this.layout.leftColumnWidth + this.layout.minPosition * this.layout.scale;
+		const offset = this.layout.leftColumnWidth + mediaStart * this.layout.scale;
 		const drawWidth = Math.max(1 / devicePixelRatio, width_v);
 
 		for (let i = 0; i < data.length; i++) {
@@ -208,13 +209,15 @@ export class TimelineRenderer {
 		if (TimelineConfig.data.showKeyframes
 		 && this.layout.scale * devicePixelRatio / Playback.sampler.keyframeResolution > 1)
 		{
+			const offset = Playback.offset;
 			for (let x = 0; x < this.layout.width; x += 1) {
-				const left = this.layout.offset + x / this.layout.scale;
-				const right = this.layout.offset + (x+1) / this.layout.scale;
+				const pos = this.layout.offset + x / this.layout.scale;
+				const left = pos + offset;
+				const right = this.layout.offset + (x+1) / this.layout.scale + offset;
 				if (Playback.sampler.keyframeData(left, right)) {
 					ctx.fillStyle = KEYFRAME_COLOR;
 					ctx.fillRect(
-						left * this.layout.scale + this.layout.leftColumnWidth, yscroll,
+						pos * this.layout.scale + this.layout.leftColumnWidth, yscroll,
 						2, this.layout.height);
 				}
 			}

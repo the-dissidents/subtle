@@ -36,7 +36,7 @@ pub fn subset(
     let font_file = ReadScope::new(&buffer).read::<FontData>()?;
     let provider = font_file.table_provider(index)?;
 
-    let extension = 
+    let extension =
         if provider.has_table(tag::CFF) || provider.has_table(tag::CFF2) {
             "otf"
         } else { "ttf" };
@@ -46,14 +46,14 @@ pub fn subset(
     gids.sort_unstable();
     gids.dedup();
 
-    let data = subset::subset(&provider, &gids, 
+    let data = subset::subset(&provider, &gids,
         &SubsetProfile::Minimal, CmapTarget::Unicode)?;
 
     Ok(SubsetResult {
-        encoded: ssa_encode(&data), 
-        byte_size: data.len(), 
-        n_glyphs: gids.len(), 
-        missing: missing.iter().collect(), 
+        encoded: ssa_encode(&data),
+        byte_size: data.len(),
+        n_glyphs: gids.len(),
+        missing: missing.iter().collect(),
         extension: extension.to_string()
     })
 }
@@ -104,7 +104,7 @@ pub fn ssa_encode(input: &[u8]) -> String {
     let mut push_encoded_char = |val: u8| {
         let c = (val + 33) as char;
         output.push(c);
-        
+
         col_count += 1;
         if col_count == 80 {
             output.push('\n');
@@ -112,12 +112,10 @@ pub fn ssa_encode(input: &[u8]) -> String {
         }
     };
 
-    let chunks = input.chunks_exact(3);
-    let remainder = chunks.remainder();
-
+    let (chunks, remainder) = input.as_chunks::<3>();
     for chunk in chunks {
-        let n = (u32::from(chunk[0]) << 16) 
-                   | (u32::from(chunk[1]) << 8) 
+        let n = (u32::from(chunk[0]) << 16)
+                   | (u32::from(chunk[1]) << 8)
                    |  u32::from(chunk[2]);
 
         push_encoded_char(((n >> 18) & 0x3F) as u8);
@@ -129,7 +127,7 @@ pub fn ssa_encode(input: &[u8]) -> String {
     match remainder.len() {
         0 => { /* Exact multiple of 3, nothing to do */ }
         1 => {
-            let val = u32::from(remainder[0]) * 0x100; 
+            let val = u32::from(remainder[0]) * 0x100;
             push_encoded_char(((val >> 10) & 0x3F) as u8);
             push_encoded_char(((val >> 4) & 0x3F) as u8);
         }

@@ -1,6 +1,6 @@
 import * as z from "zod/v4-mini";
 import * as Color from "colorjs.io/fn";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 export const ZColor = z.codec(z.string(), z.custom<Color.PlainColorObject>(),
 {

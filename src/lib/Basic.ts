@@ -1,6 +1,6 @@
 console.info('Basic loading');
 
-import { Debug } from "./Debug";
+import { Debug } from '@the_dissidents/tauri-debug';
 import { path } from "@tauri-apps/api";
 import * as os from "@tauri-apps/plugin-os";
 import * as fs from "@tauri-apps/plugin-fs";

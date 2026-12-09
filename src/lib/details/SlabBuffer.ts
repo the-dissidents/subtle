@@ -1,5 +1,5 @@
 import type { TypedArray } from "../Basic";
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 const GROW_FACTOR = 1.5;
 

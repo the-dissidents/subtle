@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion */
 console.info('core/Filter loading');
 
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { Basic } from "../Basic";
 import { type SubtitleEntry, type Subtitles, type SubtitleStyle } from "./Subtitles.svelte"
 import { LABEL_TYPES, type LabelType } from "./Labels";

@@ -117,6 +117,9 @@ fn main() {
             redirect_log::set_log_filter_level,
             encoding::decode_file_as,
             encoding::decode_or_detect_file,
+            encoding::encodable_codepoints,
+            encoding::check_text_encoding,
+            encoding::write_file_encoded,
             font::resolve_family,
             font::get_all_font_families,
             subset::subset_encode,
@@ -130,6 +133,7 @@ fn main() {
             open_devtools,
             make_panic,
             take_pending_files,
+            get_webview_version,
         ])
         .build(ctx)
         .expect("error while building tauri application");
@@ -151,6 +155,11 @@ fn main() {
         #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
         let _ = (app, event);
     });
+}
+
+#[tauri::command]
+fn get_webview_version() -> Result<String, String> {
+    tauri::webview_version().map_err(|e| e.to_string())
 }
 
 #[tauri::command]

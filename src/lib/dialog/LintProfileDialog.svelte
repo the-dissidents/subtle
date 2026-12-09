@@ -348,7 +348,8 @@ const result = $derived<LintProfile>({
 
 </DialogBase>
 
-<style>
+<style lang='scss'>
+@use "../../util.scss" as *;
   .hlayout {
     gap: 5px
   }
@@ -359,17 +360,16 @@ const result = $derived<LintProfile>({
   }
 
   fieldset {
-    border-radius: 2px;
-    border: 1px solid gray;
+    border-radius: v(border-radius-small);
+    border: 1px solid;
+    @include colorvars(border-color, box-border);
     margin: 3px;
     padding: 5px 10px 10px 7px;
   }
 
   code {
-    color: white;
-    background-color: gray;
-    border-radius: 3px;
-    font-family: var(--uiFontFamily);
+    @include code;
+    font-family: v(ui-font-family);
     padding-inline: 2px;
   }
 

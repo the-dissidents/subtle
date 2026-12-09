@@ -127,9 +127,11 @@ currentSourceName.subscribe((x) => {
 </div>
 
 <style lang='scss'>
+@use "../../util.scss" as *;
   iframe {
     margin-top: 5px;
     border-radius: 4px;
-    border: 1px solid gray;
+    border: 1px solid;
+    @include colorvars(border-color, box-border);
   }
 </style>

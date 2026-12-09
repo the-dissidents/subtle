@@ -5,12 +5,12 @@ import * as dialog from "@tauri-apps/plugin-dialog";
 import { writable } from 'svelte/store';
 import { _ } from 'svelte-i18n';
 
-import { Debug } from "./Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { SubtitleStyle, Subtitles } from "./core/Subtitles.svelte";
 import { AlignMode } from "./core/Labels";
 import { SubtitleTools } from "./core/SubtitleUtil.svelte";
 import { Utils } from "./frontend/Utils";
-import { ChangeType, Source } from "./frontend/Source";
+import { ChangeType, Source } from "./frontend/Source.svelte";
 import { WrapStyle } from "./details/TextLayout";
 
 import { ButtonStrip, Collapsible, ConfigRow, ConfigTable, NumberInput, StripRadioItem } from "@the_dissidents/svelte-ui";
@@ -249,7 +249,7 @@ Source.onSubtitlesChanged.bind(me, (t) => {
       </ConfigRow>
       <ConfigRow name={$_('style.size')}>
         <div class="hlayout style">
-        <NumberInput width="100%" bind:value={$style.size}
+        <NumberInput width="100%" bind:value={$style.size} min="0.01" step="any"
           onchange={() => Source.markChanged(ChangeType.InPlace, $_('c.style-font-size'))}/>
         <label><input type='checkbox' bind:checked={$style.styles.bold}
           onchange={() => Source.markChanged(ChangeType.InPlace, $_('c.style-font-style'))}
@@ -319,7 +319,7 @@ Source.onSubtitlesChanged.bind(me, (t) => {
             onchange={() => Source.markChanged(ChangeType.InPlace, $_('c.style-line-color'))}/>
         </ConfigRow>
         <ConfigRow name={$_('style.line-size')}>
-          <NumberInput width="100%" bind:value={$style.outline} min='0'
+          <NumberInput width="100%" bind:value={$style.outline} min='0' step='any'
             onchange={() => Source.markChanged(ChangeType.InPlace, $_('c.style-line-size'))}/>
         </ConfigRow>
         <ConfigRow name={$_('style.shadow-color')}>
@@ -327,7 +327,7 @@ Source.onSubtitlesChanged.bind(me, (t) => {
             onchange={() => Source.markChanged(ChangeType.InPlace, $_('c.style-shadow-color'))}/>
         </ConfigRow>
         <ConfigRow name={$_('style.shadow')}>
-          <NumberInput width="100%" bind:value={$style.shadow} min='0'
+          <NumberInput width="100%" bind:value={$style.shadow} min='0' step='any'
             onchange={() => Source.markChanged(ChangeType.InPlace, $_('c.style-shadow'))}/>
         </ConfigRow>
         <ConfigRow name={$_('style.alignment')}>
@@ -394,8 +394,10 @@ Source.onSubtitlesChanged.bind(me, (t) => {
 </Collapsible>
 
 <style lang='scss'>
+@use "../util.scss" as *;
+
 .duplicate {
-  background-color: lightcoral;
+  @include error-background;
 }
 
 .toolbar {
@@ -416,7 +418,7 @@ Source.onSubtitlesChanged.bind(me, (t) => {
 }
 
 .usage {
-  color: gray
+  @include muted;
 }
 
 .hlayout {

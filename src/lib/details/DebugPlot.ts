@@ -1,4 +1,4 @@
-import { Debug } from "$lib/Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 export function barPlot(
     ctx: OffscreenCanvasRenderingContext2D,

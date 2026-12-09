@@ -5,10 +5,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { Menu } from '@tauri-apps/api/menu';
 
 import { MAPI, MMedia } from "../API";
-import { Debug } from '../Debug';
+import { Debug } from "@the_dissidents/tauri-debug";
 
 import { UICommand } from '../frontend/CommandBase';
-import { Source, SourceCommands } from '../frontend/Source';
+import { Source, SourceCommands } from '../frontend/Source.svelte';
 import { Typography } from '../details/Typography';
 import { CharacterTokenizer, DefaultTokenizer, Searcher, SyllableTokenizer, type Tokenizer } from "../details/Fuzzy";
 

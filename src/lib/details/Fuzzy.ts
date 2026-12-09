@@ -1,4 +1,4 @@
-import { Debug } from "../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 
 type Operation = 0 | 1 | 2 | 3;
 const MATCH = 0;

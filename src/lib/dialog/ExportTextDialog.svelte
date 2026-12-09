@@ -3,18 +3,25 @@ import { SubtitleEntry, type SubtitleStyle } from '../core/Subtitles.svelte';
 import { LinearFormatCombineStrategy, type FormatOption } from '../core/SubtitleUtil.svelte';
 import { Format } from '../core/formats/SimpleFormats';
 
-import { Source } from '../frontend/Source';
+import { Source } from '../frontend/Source.svelte';
 import { Frontend } from '../frontend/Frontend';
+import { Compatibility } from '../frontend/Compatibility.svelte';
+import type { CompatibilityEncodingId } from '../core/Compatibility';
 
 import { _ } from 'svelte-i18n';
 import { onMount } from 'svelte';
 
 import DialogBase from '../DialogBase.svelte';
+import ExportCompatibilityOptions from './ExportCompatibilityOptions.svelte';
 import { Tooltip } from '@the_dissidents/svelte-ui';
 
 interface Props {
   args: [],
-  close: (ret: {content: string, ext: string} | null) => void
+  close: (ret: {
+    content: string,
+    ext: string,
+    compatibilityMode: CompatibilityEncodingId | null
+  } | null) => void
 }
 
 let { args: _args, close }: Props = $props();
@@ -33,7 +40,8 @@ onMount(async () => {
   makePreview();
   let btn = await inner!.showModal!();
   if (btn !== 'ok') return close(null);
-  return close({ content: preview, ext: extensions[fileFormat] });
+  return close({ content: preview, ext: extensions[fileFormat],
+    compatibilityMode: encoding });
 });
 
 let styles: {style: SubtitleStyle, count: number, use: boolean}[] = $state([]);
@@ -41,6 +49,11 @@ let combine = $state(LinearFormatCombineStrategy.Recombine);
 let fileFormat: 'srt' | 'tab' | 'txt' = $state('srt');
 let inlineFormat: FormatOption = $state('html');
 let preview = $state('');
+let encoding = $state<CompatibilityEncodingId | null>(Source.subs.compatibilityMode);
+
+// `preview` is exactly what gets written, so it is also what we check against.
+const check = $derived(Compatibility.checkText(encoding, preview));
+const blocked = $derived(check.state == 'loading' || check.state == 'unsupported');
 
 const formatters = {
   'srt': Format.SRT.write,
@@ -81,7 +94,16 @@ async function copy() {
 
 </script>
 
-<DialogBase bind:this={inner} maxWidth="40em">
+<DialogBase bind:this={inner} maxWidth="40em"
+  buttons={[{
+    name: 'cancel',
+    localizedName: () => $_('cancel')
+  }, {
+    name: 'ok',
+    localizedName: () => $_('ok'),
+    disabled: () => blocked
+  }]}
+>
   {#snippet header()}
     <h4>{$_('exportdialog.header')}</h4>
   {/snippet}
@@ -160,6 +182,8 @@ async function copy() {
             onchange={() => makePreview()} />
         {$_('exportdialog.use-ass')}
       </label>
+      <hr>
+      <ExportCompatibilityOptions bind:encoding {check} />
       <hr>
       <p style="font-size: 90%; margin: 5px;">
         {$_('exportdialog.format-d')}

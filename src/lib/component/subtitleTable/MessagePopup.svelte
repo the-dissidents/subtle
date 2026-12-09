@@ -4,7 +4,7 @@ import type { Diagnostic } from "../../linter/Common";
 import { RichText } from "../../core/RichText";
 import { Filter, type SimpleMetricFilter } from "../../core/Filter";
 
-import { Debug } from "../../Debug";
+import { Debug } from "@the_dissidents/tauri-debug";
 import { ArrowRightIcon } from "@lucide/svelte";
 
 import { _ } from 'svelte-i18n';
@@ -116,24 +116,26 @@ export function close() { popup.close(); }
   {/if}
 </Popup>
 
-<style>
+<style lang='scss'>
+@use "../../../util.scss" as *;
   div.text {
-    background-color: #eee;
+    @include colorvars(background-color, header-back);
     padding: 0 6px;
     border-radius: 6px;
   }
   span.lint {
     text-decoration: underline wavy;
-    text-decoration-color: red;
+    @include colors(text-decoration-color, v(uchu-red-9), v(uchu-red-3));
+    white-space: pre-wrap;
   }
 
   sup {
-    color: maroon;
+    @include error-text;
     padding-right: 1px;
     line-height: 0;
   }
 
-  span.lint, span.segment {
+  span.segment {
     white-space: pre-wrap;
   }
 
@@ -141,10 +143,8 @@ export function close() { popup.close(); }
     display: inline-block;
 
     code {
+      @include code;
       white-space: pre-wrap;
-      background-color: #eee;
-      border-radius: 3px;
-      padding: 0 3px;
     }
   }
 

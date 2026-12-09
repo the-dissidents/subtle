@@ -66,11 +66,11 @@
 >
   <div style="transform: {transform}; transform-origin: left top;">
   {#each boxes as box, idx (idx)}
-  {@const outline = box.style.outline * 2 * box.scale}
-  {@const shadow = box.style.shadow * box.scale}
-  {@const color = Color.serialize(box.style.color)}
-  {@const outlineColor = Color.serialize(box.style.outlineColor)}
-  {@const shadowColor = Color.serialize(box.style.shadowColor)}
+  {const outline = $derived(box.style.outline * 2 * box.scale)}
+  {const shadow = $derived(box.style.shadow * box.scale)}
+  {const color = $derived(Color.serialize(box.style.color))}
+  {const outlineColor = $derived(Color.serialize(box.style.outlineColor))}
+  {const shadowColor = $derived(Color.serialize(box.style.shadowColor))}
     <div class="box" style="
       left: {box.x}px;
       top: {box.y}px;
