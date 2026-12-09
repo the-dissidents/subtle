@@ -13,6 +13,7 @@ mod subset;
 mod history;
 mod diff;
 mod subz;
+mod ocr;
 
 use std::panic;
 use std::sync::{Arc, Mutex};
@@ -90,6 +91,7 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_os::init())
         .manage(Arc::new(Mutex::new(media_api::PlaybackRegistry::new())))
+        .manage(Arc::new(Mutex::new(ocr::OcrTaskRegistry::new())))
         .manage(Mutex::new(history::HistoryState { undo: vec![], redo: vec![] }))
         .manage(Mutex::new(PendingFiles::default()))
         .invoke_handler(tauri::generate_handler![
@@ -130,6 +132,11 @@ fn main() {
             diff::diff_entries,
             subz::read_subz,
             subz::write_subz,
+            ocr::ocr_get_languages,
+            ocr::ocr_detect_anchors,
+            ocr::ocr_grab_preview_frame,
+            ocr::ocr_start_task,
+            ocr::ocr_cancel_task,
             open_devtools,
             make_panic,
             take_pending_files,

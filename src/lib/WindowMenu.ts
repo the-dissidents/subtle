@@ -112,6 +112,8 @@ export async function initWindowMenu() {
             PlaybackCommands.jumpForward.toGlobalMenuItem(),
             { item: 'Separator' },
             PlaybackCommands.selectAudioStream.toGlobalMenuItem(),
+            PlaybackCommands.extractSubtitles.toGlobalMenuItem(),
+            PlaybackCommands.ocrSubtitles.toGlobalMenuItem(),
         ]
     });
     const system = await Submenu.new({

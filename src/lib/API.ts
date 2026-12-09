@@ -10,6 +10,23 @@ import type { DiffEntry } from './bindings/DiffEntry';
 import type { EntryScorer } from './bindings/EntryScorer';
 import type { MatchResult } from './bindings/MatchResult';
 import type { EncodeResult } from './bindings/EncodeResult';
+import type { OcrRoi } from './bindings/OcrRoi';
+import type { OcrAnchor } from './bindings/OcrAnchor';
+import type { OcrLanguageInfo } from './bindings/OcrLanguageInfo';
+import type { OcrSourceConfig } from './bindings/OcrSourceConfig';
+import type { OcrTaskConfig } from './bindings/OcrTaskConfig';
+import type { OcrEvent } from './bindings/OcrEvent';
+
+export type { OcrRoi, OcrAnchor, OcrLanguageInfo, OcrSourceConfig, OcrTaskConfig, OcrEvent };
+
+export type OcrPreviewFrame = {
+    width: number,
+    height: number,
+    displayWidth: number,
+    displayHeight: number,
+    time: number,
+    rgba: Uint8ClampedArray<ArrayBuffer>,
+};
 
 export class MediaError extends Error {
     constructor(msg: string, public readonly from: string) {
@@ -611,5 +628,43 @@ export const MAPI = {
     ) {
         const channel = new Channel<[number, number]>(([p, t]) => report(p, t));
         return await invoke<MatchResult | null>('diff_entries', { a, b, scorer, channel });
+    },
+
+    async ocrGetLanguages() {
+        return await invoke<OcrLanguageInfo[]>('ocr_get_languages');
+    },
+
+    async ocrDetectAnchors(path: string, videoId: number, language: string) {
+        return await invoke<OcrAnchor[]>('ocr_detect_anchors', {
+            path, videoId, language
+        });
+    },
+
+    async ocrGrabPreviewFrame(
+        path: string, videoId: number, time: number, maxWidth = 960
+    ): Promise<OcrPreviewFrame> {
+        const buf = await invoke<ArrayBuffer>('ocr_grab_preview_frame', {
+            path, videoId, time, maxWidth
+        });
+        const view = new BinaryReader(buf);
+        const width = view.readU32();
+        const height = view.readU32();
+        const displayWidth = view.readU32();
+        const displayHeight = view.readU32();
+        const actualTime = view.readF64();
+        const rgba = view.readU8ClampedArray(width * height * 4, { copy: true });
+        return { width, height, displayWidth, displayHeight, time: actualTime, rgba };
+    },
+
+    async ocrStartTask(
+        config: OcrTaskConfig,
+        onEvent: (ev: OcrEvent) => void
+    ) {
+        const channel = new Channel<OcrEvent>((ev) => onEvent(ev));
+        await invoke<void>('ocr_start_task', { config, channel });
+    },
+
+    async ocrCancelTask(taskId: number) {
+        return await invoke<boolean>('ocr_cancel_task', { taskId });
     }
 };
