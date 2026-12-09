@@ -17,6 +17,7 @@ use super::{
     engine::OcrSession,
     postprocess::{self, RawOcrCue},
     preprocess::{GrayBuffer, RawBitmapRect, prepare_bitmap_rects},
+    resolve_time_range,
 };
 
 fn is_bitmap_subtitle_codec(id: codec::Id) -> bool {
@@ -34,11 +35,14 @@ fn is_bitmap_subtitle_codec(id: codec::Id) -> bool {
 /// subtitle stream without decoding any video or audio packets, preprocesses each bitmap
 /// (palette outline/fill separation, auto-crop, 2x upscale, white padding), runs self-contained
 /// ONNX OCR, and unifies consecutive identical/fade SPU packets into clean SRT entries.
+#[allow(clippy::too_many_arguments)]
 pub fn run_vobsub_ocr(
     path: &Path,
     subtitle_stream_index: usize,
     language: &str,
     similarity_threshold: f64,
+    start_time: Option<f64>,
+    end_time: Option<f64>,
     cancel_flag: &Arc<AtomicBool>,
     channel: &Channel<OcrEvent>,
 ) -> Result<Option<(String, usize)>, String> {
@@ -62,8 +66,12 @@ pub fn run_vobsub_ocr(
     }
 
     let total_duration = demuxer.duration().0.max(0.0);
+    let (t_start, t_end_opt) = resolve_time_range(total_duration, start_time, end_time)?;
+    let effective_end = t_end_opt.unwrap_or(total_duration);
+    let effective_span = (effective_end - t_start).max(0.1);
     let total_bytes = (demuxer.byte_size() as f64).max(1.0);
     let timebase = stream_info.timebase();
+    let stream_info_copy = stream_info;
 
     let codec_ctx = codec::Context::from_parameters(stream.parameters())
         .map_err(|e| format!("初始化位图字幕解码上下文失败：{e}"))?;
@@ -72,6 +80,11 @@ pub fn run_vobsub_ocr(
     let mut sub_decoder = sub_dec_builder
         .subtitle()
         .map_err(|e| format!("打开位图字幕解码器 ({}) 失败：{e}", codec_id.name()))?;
+
+    if t_start > 1.0 {
+        let _ = demuxer.seek_stream(units::Seconds((t_start - 0.5).max(0.0)), &stream_info_copy);
+        sub_decoder.flush();
+    }
 
     let mut ocr_session = OcrSession::create(language, |msg| {
         let _ = channel.send(OcrEvent::Notice { message: msg });
@@ -95,14 +108,15 @@ pub fn run_vobsub_ocr(
             } else {
                 0.0
             };
-            let current_t = raw_cues.last().map_or(0.0, |c| c.end);
-            let prog = if total_duration > 0.0 && current_t > 0.0 {
-                byte_prog.max((current_t / total_duration).clamp(0.0, 0.99))
+            let current_t = raw_cues.last().map_or(t_start, |c| c.end);
+            let processed = (current_t - t_start).max(0.0);
+            let prog = if effective_end > t_start && current_t > t_start {
+                (processed / effective_span).clamp(0.0, 0.99)
             } else {
                 byte_prog
             };
             let wall = task_start.elapsed().as_secs_f64().max(0.001);
-            let speed_up = if current_t > 0.0 { current_t / wall } else { 0.0 };
+            let speed_up = if processed > 0.0 { processed / wall } else { 0.0 };
             let _ = channel.send(OcrEvent::Progress {
                 progress: prog,
                 current_time: current_t,
@@ -168,6 +182,18 @@ pub fn run_vobsub_ocr(
             } else {
                 prev_cue.end = prev_cue.start + 3.0;
             }
+            if let Some(t_end) = t_end_opt {
+                prev_cue.end = prev_cue.end.min(t_end);
+            }
+        }
+
+        if let Some(t_end) = t_end_opt
+            && start_sec > t_end
+        {
+            break;
+        }
+        if has_explicit_end && end_sec <= t_start {
+            continue;
         }
 
         let has_image = unsafe {
@@ -245,6 +271,14 @@ pub fn run_vobsub_ocr(
         if is_open_ended {
             end_sec = start_sec + 3.5;
         }
+        let clamped_start = start_sec.max(t_start);
+        if let Some(t_end) = t_end_opt {
+            end_sec = end_sec.min(t_end);
+        }
+        if end_sec <= clamped_start + 0.02 {
+            continue;
+        }
+        let start_sec = clamped_start;
 
         // Unify consecutive identical/fade/karaoke VobSub packets in-stream so live cue count
         // reflects actual consolidated subtitle lines rather than raw SPU animation packets!
@@ -296,8 +330,9 @@ pub fn run_vobsub_ocr(
             open_ended_cue_idx = Some(idx);
         }
 
-        let prog = if total_duration > 0.0 {
-            (start_sec / total_duration).clamp(0.0, 0.99)
+        let processed = (start_sec - t_start).max(0.0);
+        let prog = if effective_end > t_start {
+            (processed / effective_span).clamp(0.0, 0.99)
         } else {
             ((packet.position().max(0) as f64) / total_bytes).clamp(0.0, 0.99)
         };
@@ -306,7 +341,7 @@ pub fn run_vobsub_ocr(
             progress: prog,
             current_time: start_sec,
             recognized_count: raw_cues.len(),
-            speed_up: start_sec / wall,
+            speed_up: processed / wall,
         });
         last_report = Instant::now();
     }
@@ -315,12 +350,15 @@ pub fn run_vobsub_ocr(
         && let Some(cue) = raw_cues.get_mut(last_idx)
     {
         let fallback_end = cue.start + 3.5;
-        cue.end = if total_duration > cue.start {
-            fallback_end.min(total_duration)
+        let max_bound = t_end_opt.unwrap_or(total_duration);
+        cue.end = if max_bound > cue.start {
+            fallback_end.min(max_bound)
         } else {
             fallback_end
         };
     }
+
+    raw_cues.retain(|c| c.end > t_start + 0.03);
 
     if cancel_flag.load(Ordering::Relaxed) {
         return Ok(None);

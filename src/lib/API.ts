@@ -634,9 +634,12 @@ export const MAPI = {
         return await invoke<OcrLanguageInfo[]>('ocr_get_languages');
     },
 
-    async ocrDetectAnchors(path: string, videoId: number, language: string) {
+    async ocrDetectAnchors(
+        path: string, videoId: number, language: string,
+        startTime: number | null = null, endTime: number | null = null
+    ) {
         return await invoke<OcrAnchor[]>('ocr_detect_anchors', {
-            path, videoId, language
+            path, videoId, language, startTime, endTime
         });
     },
 

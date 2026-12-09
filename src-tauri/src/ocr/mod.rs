@@ -83,7 +83,46 @@ pub struct OcrTaskConfig {
     pub path: String,
     pub language: String,
     pub similarity_threshold: f64,
+    #[serde(default)]
+    pub start_time: Option<f64>,
+    #[serde(default)]
+    pub end_time: Option<f64>,
     pub source: OcrSourceConfig,
+}
+
+/// Validates and normalizes optional `[start_time, end_time]` bounds against `total_duration`.
+pub fn resolve_time_range(
+    total_duration: f64,
+    start_time: Option<f64>,
+    end_time: Option<f64>,
+) -> Result<(f64, Option<f64>), String> {
+    let raw_start = start_time.filter(|t| t.is_finite() && *t > 0.0).unwrap_or(0.0);
+    let t_start = if total_duration > 0.2 {
+        raw_start.min((total_duration - 0.1).max(0.0))
+    } else {
+        raw_start
+    };
+
+    let t_end_opt = match end_time.filter(|t| t.is_finite() && *t > 0.0) {
+        Some(raw_end) => {
+            let clamped_end = if total_duration > 0.0 {
+                raw_end.min(total_duration)
+            } else {
+                raw_end
+            };
+            if clamped_end <= t_start + 0.1 {
+                return Err("识别结束时间必须大于起始时间（至少相差 0.1 秒）".to_string());
+            }
+            if total_duration > 0.0 && (total_duration - clamped_end) <= 0.05 {
+                None
+            } else {
+                Some(clamped_end)
+            }
+        }
+        None => None,
+    };
+
+    Ok((t_start, t_end_opt))
 }
 
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -177,11 +216,20 @@ pub async fn ocr_detect_anchors(
     path: String,
     video_id: i32,
     language: String,
+    start_time: Option<f64>,
+    end_time: Option<f64>,
 ) -> Result<Vec<OcrAnchor>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = AtomicBool::new(false);
         let mut session = engine::OcrSession::create(&language, |_| {})?;
-        hardsub::probe_subtitle_anchors(Path::new(&path), video_id, &mut session, &cancel)
+        hardsub::probe_subtitle_anchors(
+            Path::new(&path),
+            video_id,
+            start_time,
+            end_time,
+            &mut session,
+            &cancel,
+        )
     })
     .await
     .map_err(|e| format!("自动探测字幕范围异常：{e}"))?
@@ -234,6 +282,8 @@ pub fn ocr_start_task(
                     *subtitle_stream_index,
                     &config.language,
                     config.similarity_threshold,
+                    config.start_time,
+                    config.end_time,
                     &cancel_flag,
                     &channel,
                 ),
@@ -254,6 +304,8 @@ pub fn ocr_start_task(
                     *high_contrast,
                     &config.language,
                     config.similarity_threshold,
+                    config.start_time,
+                    config.end_time,
                     &cancel_flag,
                     &channel,
                 ),

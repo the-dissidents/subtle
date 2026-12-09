@@ -112,6 +112,29 @@ let previewTime = $state<number>(
     ? Playback.toMediaTime(Playback.position)
     : Math.min(mediaDuration * 0.1, Math.max(0, mediaDuration - 0.5))
 );
+
+// OCR timeline range (media time). Defaults to the editor's In/Out points when set, else the whole file.
+const initialPlayArea = Playback.playArea.value;
+let rangeStart = $state<number>(
+  initialPlayArea.start !== undefined
+    ? Math.max(0, Math.min(mediaDuration, Playback.toMediaTime(initialPlayArea.start)))
+    : 0
+);
+let rangeEnd = $state<number>(
+  initialPlayArea.end !== undefined
+    ? Math.max(0, Math.min(mediaDuration, Playback.toMediaTime(initialPlayArea.end)))
+    : mediaDuration
+);
+const rangeValid = $derived(
+  mediaDuration <= 0
+    ? (rangeStart === 0 && rangeEnd === 0) || rangeEnd > rangeStart + 0.2
+    : rangeEnd > rangeStart + 0.2
+);
+const isFullRange = $derived(
+  mediaDuration <= 0
+    ? rangeStart <= 0.05 && rangeEnd <= 0.05
+    : rangeStart <= 0.05 && rangeEnd >= mediaDuration - 0.05
+);
 let frameLoading = $state<boolean>(false);
 let frameError = $state<string>('');
 let displayResolution = $state<[number, number]>(
@@ -159,11 +182,16 @@ function persistSettings() {
 
 async function runAnchorProbePreview() {
   if (isRunning || isProbingAnchors || !videoPath || !hasVideoStream) return;
+  if (!rangeValid) {
+    errorMessage = $_('ocrdialog.time-range-invalid');
+    return;
+  }
   isProbingAnchors = true;
   errorMessage = '';
   noticeMessage = '';
   try {
-    const anchors = await MAPI.ocrDetectAnchors(videoPath, -1, language);
+    const [probeStart, probeEnd] = rangeArgs();
+    const anchors = await MAPI.ocrDetectAnchors(videoPath, -1, language, probeStart, probeEnd);
     detectedAnchors = anchors;
     if (anchors.length > 0) {
       autoDetectRoi = true;
@@ -236,6 +264,31 @@ function jumpToPlayhead() {
 function resetRoi() {
   roi = { ...DEFAULT_OCR_ROI };
   persistSettings();
+}
+
+function setRangeStartToPreview() {
+  rangeStart = Math.max(0, mediaDuration > 0 ? Math.min(previewTime, mediaDuration) : previewTime);
+  detectedAnchors = [];
+}
+
+function setRangeEndToPreview() {
+  rangeEnd = Math.max(0, mediaDuration > 0 ? Math.min(previewTime, mediaDuration) : previewTime);
+  detectedAnchors = [];
+}
+
+function resetRange() {
+  rangeStart = 0;
+  rangeEnd = mediaDuration;
+  detectedAnchors = [];
+}
+
+/** Returns `[start, end]` for the backend, using `null` for open-ended (whole-file) bounds. */
+function rangeArgs(): [number | null, number | null] {
+  if (isFullRange) return [null, null];
+  return [
+    rangeStart > 0.05 ? rangeStart : null,
+    mediaDuration > 0 && rangeEnd >= mediaDuration - 0.05 ? null : (rangeEnd > 0.05 ? rangeEnd : null),
+  ];
 }
 
 function beginRoiDrag(ev: MouseEvent, handle: DragHandle) {
@@ -316,6 +369,11 @@ async function startOcr() {
     errorMessage = $_('ocrdialog.no-video-track');
     return;
   }
+  if (!rangeValid) {
+    errorMessage = $_('ocrdialog.time-range-invalid');
+    return;
+  }
+  const [taskStart, taskEnd] = rangeArgs();
 
   persistSettings();
   errorMessage = '';
@@ -338,6 +396,8 @@ async function startOcr() {
         path: videoPath,
         language,
         similarityThreshold: Math.min(0.98, Math.max(0.75, similarityPercent / 100)),
+        startTime: taskStart,
+        endTime: taskEnd,
         source:
           mode === 'vobSub'
             ? {
@@ -560,6 +620,43 @@ onMount(async () => {
       </div>
     </ConfigRow>
 
+    <ConfigRow name={$_('ocrdialog.time-range')}>
+      <div class="inline-controls">
+        <TimestampInput
+          tight
+          disabled={isRunning}
+          bind:timestamp={rangeStart}
+          oninput={() => { detectedAnchors = []; }}
+        />
+        <span>→</span>
+        <TimestampInput
+          tight
+          disabled={isRunning}
+          bind:timestamp={rangeEnd}
+          oninput={() => { detectedAnchors = []; }}
+        />
+        {#if mode === 'hardSub'}
+          <button type="button" class="range-btn" disabled={isRunning}
+            onclick={() => setRangeStartToPreview()}>
+            {$_('ocrdialog.range-set-start')}
+          </button>
+          <button type="button" class="range-btn" disabled={isRunning}
+            onclick={() => setRangeEndToPreview()}>
+            {$_('ocrdialog.range-set-end')}
+          </button>
+        {/if}
+        <button type="button" class="range-btn" disabled={isRunning || isFullRange}
+          onclick={() => resetRange()}>
+          {$_('ocrdialog.range-reset')}
+        </button>
+      </div>
+      {#if !rangeValid}
+        <div class="hint warning">{$_('ocrdialog.time-range-invalid')}</div>
+      {:else}
+        <div class="hint">{$_('ocrdialog.time-range-d')}</div>
+      {/if}
+    </ConfigRow>
+
     {#if mode === 'hardSub'}
       <ConfigRow name={$_('ocrdialog.sampling')}>
         <div class="inline-controls">
@@ -765,7 +862,7 @@ onMount(async () => {
         <button
           type="button"
           class="wide action-btn"
-          disabled={(mode === 'vobSub' && selectedVobSubStream < 0) || (mode === 'hardSub' && !hasVideoStream)}
+          disabled={!rangeValid || (mode === 'vobSub' && selectedVobSubStream < 0) || (mode === 'hardSub' && !hasVideoStream)}
           onclick={() => void startOcr()}
         >
           {$_('ocrdialog.start')}
@@ -859,6 +956,11 @@ onMount(async () => {
   align-items: center;
   gap: 4px;
   margin-left: 8px;
+}
+
+.range-btn {
+  padding: 2px 8px;
+  font-size: 85%;
 }
 
 .hint {

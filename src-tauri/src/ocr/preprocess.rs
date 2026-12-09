@@ -1245,7 +1245,7 @@ pub fn trim_anchor_line_horizontal_span(
     clusters.push((cur_start, cur_end, cur_mass));
 
     let max_mass = clusters.iter().map(|c| c.2).max().unwrap_or(0);
-    if max_mass < 4 {
+    if max_mass < 5 {
         return None;
     }
 
@@ -1266,6 +1266,64 @@ pub fn trim_anchor_line_horizontal_span(
     let gx_max = clusters.iter().map(|c| c.1).max().unwrap();
     if gx_max < gx_min + 1 {
         return None;
+    }
+
+    // Reject uniform top-to-bottom mesh/net/fence textures (e.g. basketball net cords or grilles)
+    // when no distinct central subtitle band stands out above the top & bottom padding margins.
+    let span_w = gx_max - gx_min + 1;
+    if gh >= 14 && span_w >= 5 {
+        let margin_rows = (gh / 6).clamp(2, 5);
+        let top_end = 1 + margin_rows;
+        let bot_start = (gh - 1).saturating_sub(margin_rows);
+        if bot_start > top_end + 2 {
+            let mut top_strokes = 0u32;
+            let mut bot_strokes = 0u32;
+            let mut core_strokes = 0u32;
+            let mut margin_glyphs = 0u32;
+            let mut core_glyphs = 0u32;
+
+            for y in 1..top_end {
+                let row = y * gw;
+                for x in gx_min..=gx_max {
+                    top_strokes += u32::from(sig.stroke_mask[row + x]);
+                    margin_glyphs += u32::from(sig.glyph_mask[row + x]);
+                }
+            }
+            for y in bot_start..(gh - 1) {
+                let row = y * gw;
+                for x in gx_min..=gx_max {
+                    bot_strokes += u32::from(sig.stroke_mask[row + x]);
+                    margin_glyphs += u32::from(sig.glyph_mask[row + x]);
+                }
+            }
+            for y in top_end..bot_start {
+                let row = y * gw;
+                for x in gx_min..=gx_max {
+                    core_strokes += u32::from(sig.stroke_mask[row + x]);
+                    core_glyphs += u32::from(sig.glyph_mask[row + x]);
+                }
+            }
+
+            let one_margin_area = (margin_rows * span_w) as f32;
+            let both_margin_area = (2 * margin_rows * span_w) as f32;
+            let core_area = ((bot_start - top_end) * span_w) as f32;
+
+            let top_s_den = (top_strokes as f32) / one_margin_area;
+            let bot_s_den = (bot_strokes as f32) / one_margin_area;
+            let avg_margin_s_den = 0.5 * (top_s_den + bot_s_den);
+            let core_s_den = (core_strokes as f32) / core_area;
+
+            let margin_g_den = (margin_glyphs as f32) / both_margin_area;
+            let core_g_den = (core_glyphs as f32) / core_area;
+
+            let bleeds_uniformly_top_to_bottom = top_s_den >= 0.25
+                && bot_s_den >= 0.25
+                && avg_margin_s_den >= core_s_den * 0.86
+                && core_g_den < margin_g_den * 1.35 + 0.02;
+            if bleeds_uniformly_top_to_bottom {
+                return None;
+            }
+        }
     }
 
     let bbox = GridBBox {
@@ -1515,5 +1573,42 @@ mod tests {
         assert!(tx >= 240 && tx <= 300, "unexpected trim_x={tx}");
         assert!(tw >= 200 && tw <= 300, "unexpected trim_w={tw}");
         assert!(bbox.gx0 > 40 && bbox.gx1 < 120);
+
+        // Simulated diagonal criss-cross basketball net filling top-to-bottom without subtitle
+        let mut net_only = GrayBuffer::default();
+        net_only.resize_fill(800, 54, 42);
+        for y in 0..54 {
+            for x in 320..460 {
+                let d1 = (x + y) % 12;
+                let d2 = (x + 54 - y) % 12;
+                if d1 <= 1 || d2 <= 1 {
+                    net_only.data[y * 800 + x] = 225;
+                }
+            }
+        }
+        let mut net_sig = RoiSignature::default();
+        compute_signature(&net_only, &mut net_sig);
+        assert!(
+            trim_anchor_line_horizontal_span(&net_sig, 800, 54).is_none(),
+            "expected uniform top-to-bottom basketball net texture without subtitle to be rejected"
+        );
+
+        // Same basketball net WITH a real outlined subtitle overlaid in the center core -> must be kept!
+        let mut net_with_sub = net_only;
+        for y in 14..40 {
+            for x in 280..520 {
+                let gx = (x - 280) % 22;
+                if (2..18).contains(&gx) {
+                    let outline = y <= 15 || y >= 38 || gx <= 3 || gx >= 16;
+                    net_with_sub.data[y * 800 + x] = if outline { 10 } else { 248 };
+                }
+            }
+        }
+        let mut net_sub_sig = RoiSignature::default();
+        compute_signature(&net_with_sub, &mut net_sub_sig);
+        assert!(
+            trim_anchor_line_horizontal_span(&net_sub_sig, 800, 54).is_some(),
+            "expected real outlined subtitle in front of net to be preserved"
+        );
     }
 }

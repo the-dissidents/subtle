@@ -61,6 +61,128 @@ pub fn is_core_script_char(ch: char) -> bool {
     ch.is_alphanumeric() || (is_cjk_or_fullwidth(ch) && !is_cjk_punct(ch) && !ch.is_whitespace())
 }
 
+/// Characters that visually consist of a single horizontal, vertical, or diagonal bar/dash stroke
+/// (frequently hallucinated by CTC recognizers on basketball net cords, court lines, or borders).
+#[inline]
+pub fn is_pure_dash_or_bar_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '-' | '－'
+            | '—'
+            | '―'
+            | '–'
+            | '−'
+            | '‒'
+            | '_'
+            | '＿'
+            | '='
+            | '＝'
+            | '~'
+            | '～'
+            | '￣'
+            | '¯'
+            | '─'
+            | '━'
+            | '│'
+            | '┃'
+            | '一'
+            | 'ー'
+            | 'ㅡ'
+            | '丨'
+            | '|'
+            | '｜'
+            | '¦'
+            | '/'
+            | '／'
+            | '\\'
+            | '＼'
+            | '丿'
+            | '乀'
+            | '乁'
+    )
+}
+
+/// Simple multi-stroke geometric characters commonly hallucinated from crossed mesh cords,
+/// parallel bars, or chain-link fences (e.g. basketball nets -> "一", "二", "三", "十", "川", "乂").
+#[inline]
+pub fn is_geometric_mesh_lookalike(ch: char) -> bool {
+    is_pure_dash_or_bar_char(ch)
+        || matches!(
+            ch,
+            '二' | '三'
+                | '亖'
+                | '十'
+                | '廾'
+                | '艹'
+                | '川'
+                | '彡'
+                | '彳'
+                | '乂'
+                | 'メ'
+                | '+'
+                | '＋'
+                | '×'
+                | '#'
+                | '＃'
+                | '*'
+                | '＊'
+        )
+}
+
+/// Characters frequently repeated in periodic fence/net/grille texture hallucinations
+/// (deliberately excludes normal conversational reduplications like "哈哈", "妈妈", "谢谢").
+#[inline]
+fn is_repetitive_fence_char(ch: char) -> bool {
+    matches!(
+        ch,
+        'I' | 'l'
+            | '1'
+            | 'i'
+            | '!'
+            | 'V'
+            | 'v'
+            | 'W'
+            | 'w'
+            | 'X'
+            | 'x'
+            | 'T'
+            | 'Y'
+            | '人'
+            | '入'
+            | '八'
+            | '口'
+            | '日'
+            | '目'
+            | '田'
+            | '工'
+            | '干'
+            | '王'
+            | '丰'
+    )
+}
+
+/// Returns `true` when an entire line contains only horizontal/vertical bar strokes and punctuation
+/// without any real lexical characters (e.g. `"一"`, `"一一"`, `"ー"`, `"---"`, `"——"`, `"-一-"`).
+#[inline]
+pub fn is_pure_bar_or_dash_line(line: &str) -> bool {
+    let mut has_any = false;
+    for ch in line.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        has_any = true;
+        let is_bar_or_minor_punct = is_pure_dash_or_bar_char(ch)
+            || matches!(
+                ch,
+                '.' | '·' | '•' | ',' | '，' | '。' | '、' | ':' | '：' | ';' | '；' | '\'' | '"' | '`'
+            );
+        if !is_bar_or_minor_punct {
+            return false;
+        }
+    }
+    has_any
+}
+
 /// Cleans raw OCR output:
 /// - Strips control/zero-width characters
 /// - Removes artificial spaces between adjacent CJK characters while keeping Latin word spacing
@@ -117,7 +239,7 @@ pub fn clean_ocr_text(raw: &str) -> String {
             .trim()
             .trim_matches(|c: char| matches!(c, '|' | '_' | '¦'));
         let trimmed = trimmed.trim();
-        if !trimmed.is_empty() {
+        if !trimmed.is_empty() && !is_pure_bar_or_dash_line(trimmed) {
             cleaned_lines.push(trimmed.to_string());
         }
     }
@@ -199,6 +321,57 @@ pub fn is_meaningful_subtitle(text: &str, confidence: f32, min_conf: f32) -> boo
 
     if total_non_space >= 3 && ascii_symbols * 2 > total_non_space && letters_or_cjk <= 1 {
         return false;
+    }
+
+    // Reject geometric mesh / net / horizontal-bar texture hallucinations
+    // (e.g. basketball net cords decoded as "一", "一一", "ー", "二", "三", "十", "川", "乂", "III", "人人人")
+    let core: Vec<char> = trimmed
+        .chars()
+        .filter(|&c| is_core_script_char(c))
+        .collect();
+    if core.is_empty() {
+        return false;
+    }
+
+    if core.iter().all(|&c| is_pure_dash_or_bar_char(c)) {
+        return false;
+    }
+
+    if core.iter().all(|&c| is_geometric_mesh_lookalike(c)) {
+        let mut distinct: Vec<char> = Vec::with_capacity(core.len());
+        for &c in &core {
+            if !distinct.contains(&c) {
+                distinct.push(c);
+            }
+        }
+        // Reject 1-2 distinct geometric mesh characters ("二", "三", "十", "川", "十十", "一十", "乂");
+        // still permits explicit 3+ numeral sequences like "一、二、三" at high confidence.
+        if distinct.len() <= 2 || confidence < 0.90 {
+            return false;
+        }
+    }
+
+    if core.iter().all(|&c| is_repetitive_fence_char(c)) {
+        if core.len() == 1 {
+            // Single isolated "I", "l", "V", "X", "人", "八", "口", "工" without surrounding words
+            if confidence < 0.93 {
+                return false;
+            }
+        } else {
+            // Periodic fence/net runs like "III", "llll", "VVV", "XXX", "人人人", "八八", "口口"
+            let mut max_freq = 0usize;
+            for &target in &core {
+                let target_low = target.to_ascii_lowercase();
+                let freq = core
+                    .iter()
+                    .filter(|&&c| c.to_ascii_lowercase() == target_low)
+                    .count();
+                max_freq = max_freq.max(freq);
+            }
+            if max_freq * 4 >= core.len() * 3 {
+                return false;
+            }
+        }
     }
 
     true
@@ -685,6 +858,28 @@ mod tests {
         assert!(!is_meaningful_subtitle("2", 0.78, 0.52));
         assert!(!is_meaningful_subtitle("???", 0.95, 0.52));
         assert!(is_meaningful_subtitle("什么？", 0.85, 0.52));
+
+        // Mesh / basketball-net horizontal dash & cord lookalike rejection
+        assert_eq!(clean_ocr_text("一"), "");
+        assert_eq!(clean_ocr_text("一一"), "");
+        assert_eq!(clean_ocr_text("ー"), "");
+        assert_eq!(clean_ocr_text("---"), "");
+        assert_eq!(clean_ocr_text("——\n抓紧回防！"), "抓紧回防！");
+        assert!(!is_meaningful_subtitle("一", 0.96, 0.52));
+        assert!(!is_meaningful_subtitle("一一", 0.95, 0.52));
+        assert!(!is_meaningful_subtitle("ー", 0.95, 0.52));
+        assert!(!is_meaningful_subtitle("十", 0.94, 0.52));
+        assert!(!is_meaningful_subtitle("十十", 0.93, 0.52));
+        assert!(!is_meaningful_subtitle("川", 0.92, 0.52));
+        assert!(!is_meaningful_subtitle("二", 0.91, 0.52));
+        assert!(!is_meaningful_subtitle("llll", 0.92, 0.52));
+        assert!(!is_meaningful_subtitle("人人人", 0.90, 0.52));
+        // Real dialogue containing "一", "ー", or reduplicated words must remain valid!
+        assert!(is_meaningful_subtitle("——你要去哪？", 0.88, 0.52));
+        assert!(is_meaningful_subtitle("等一下", 0.86, 0.52));
+        assert!(is_meaningful_subtitle("ラーメン", 0.88, 0.52));
+        assert!(is_meaningful_subtitle("哈哈哈", 0.85, 0.52));
+        assert!(is_meaningful_subtitle("一、二、三", 0.92, 0.52));
 
         // Repeated short utterance separated by a real 0.9s silence must remain 2 distinct cues
         let cues = vec![

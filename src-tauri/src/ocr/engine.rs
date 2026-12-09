@@ -80,17 +80,31 @@ fn is_suspect_noise_token(token_str: &str) -> bool {
                     c,
                     '?' | '？'
                         | '|'
+                        | '｜'
                         | '¦'
+                        | '丨'
                         | '/'
+                        | '／'
                         | '\\'
+                        | '＼'
                         | '_'
+                        | '＿'
                         | '~'
+                        | '～'
                         | '^'
                         | '`'
                         | '*'
                         | '-'
+                        | '－'
+                        | '—'
+                        | '–'
+                        | '―'
+                        | 'ー'
+                        | '─'
+                        | '━'
                         | '+'
                         | '='
+                        | '＝'
                         | '<'
                         | '>'
                         | '.'
@@ -481,12 +495,12 @@ mod imp {
                 for (bi, &crop_idx) in chunk.iter().enumerate() {
                     let slice = logits_3d.slice(s![bi, .., ..]);
                     let (raw_text, raw_score, spans) = decode_ctc_slice(slice, &self.characters);
-                    if raw_text.trim().is_empty() || raw_score < 0.54 {
+                    if raw_text.trim().is_empty() || raw_score < 0.58 {
                         continue;
                     }
                     let (cleaned, refined_score) =
                         clean_line_with_token_spans(&raw_text, raw_score, Some(&spans));
-                    if !is_plausible_text_box(&cleaned, refined_score, 0.88, target_lang) {
+                    if !is_plausible_text_box(&cleaned, refined_score, 0.85, target_lang) {
                         continue;
                     }
                     let cw = crops[crop_idx].width() as f32;
@@ -595,6 +609,63 @@ mod imp {
             0.0
         };
         (text, avg_score, spans)
+    }
+
+    /// Determines whether a recognition-only line candidate requires a lightweight ~1.5 ms 2D DBNet
+    /// confirmation pass to reject non-subtitle background textures (nets, fences, stripes, bars).
+    fn needs_dbnet_verification_for_rec_only(text: &str, rec_score: f32) -> bool {
+        if rec_score < 0.84 {
+            return true;
+        }
+        let mut core_cnt = 0usize;
+        let mut mesh_or_digit_cnt = 0usize;
+        for ch in text.chars() {
+            if postprocess::is_core_script_char(ch) {
+                core_cnt += 1;
+                if ch.is_ascii_digit() || postprocess::is_geometric_mesh_lookalike(ch) {
+                    mesh_or_digit_cnt += 1;
+                }
+            }
+        }
+        core_cnt <= 3 || (mesh_or_digit_cnt * 2 >= core_cnt.max(1) && rec_score < 0.92)
+    }
+
+    /// Pads a single-line crop with replicated border pixels (`clamp-to-edge`) so DBNet sees
+    /// sufficient vertical margin around ~48px-tall strips without introducing artificial box edges.
+    fn pad_crop_with_replicated_border(src: &image::RgbImage, pad: u32) -> image::RgbImage {
+        let sw = src.width();
+        let sh = src.height();
+        if sw == 0 || sh == 0 || pad == 0 {
+            return src.clone();
+        }
+        let dw = sw + pad * 2;
+        let dh = sh + pad * 2;
+        let mut dst = image::RgbImage::new(dw, dh);
+        let src_raw = src.as_raw();
+        let dst_raw = dst.as_mut();
+        let sw_u = sw as usize;
+        let sh_u = sh as usize;
+        let dw_u = dw as usize;
+        let pad_u = pad as usize;
+
+        for dy in 0..(dh as usize) {
+            let sy = dy.saturating_sub(pad_u).min(sh_u - 1);
+            let src_row = &src_raw[(sy * sw_u * 3)..((sy + 1) * sw_u * 3)];
+            let dst_row = &mut dst_raw[(dy * dw_u * 3)..((dy + 1) * dw_u * 3)];
+
+            let left_px = &src_row[0..3];
+            for x in 0..pad_u {
+                dst_row[(x * 3)..(x * 3 + 3)].copy_from_slice(left_px);
+            }
+
+            dst_row[(pad_u * 3)..((pad_u + sw_u) * 3)].copy_from_slice(src_row);
+
+            let right_px = &src_row[((sw_u - 1) * 3)..(sw_u * 3)];
+            for x in (pad_u + sw_u)..dw_u {
+                dst_row[(x * 3)..(x * 3 + 3)].copy_from_slice(right_px);
+            }
+        }
+        dst
     }
 
     fn build_rapidocr_instance(
@@ -764,7 +835,7 @@ mod imp {
                 }
                 let w = (max_x - min_x).max(0.0);
                 let h = (max_y - min_y).max(0.0);
-                if w >= 10.0 && h >= 8.0 && w >= h * 0.7 {
+                if w >= 10.0 && h >= 8.0 && w >= h * 0.52 {
                     boxes.push(DetectedTextBox {
                         x: min_x.max(0.0),
                         y: min_y.max(0.0),
@@ -777,7 +848,9 @@ mod imp {
             Ok(boxes)
         }
 
-        /// Stage 2 (`pipeline`): High-speed DBNet-free batched single-line recognition on CoreML / DirectML / CPU.
+        /// Stage 2 (`pipeline`): High-speed batched single-line recognition on CoreML / DirectML / CPU,
+        /// guarded by an on-demand 2D DBNet textness verification pass ONLY on short (`<= 3` chars) or
+        /// medium-confidence (`< 0.84`) outputs so background meshes/nets never sneak through as text.
         pub fn recognize_line_batch(
             &mut self,
             crops: &[image::RgbImage],
@@ -787,8 +860,36 @@ mod imp {
                 return Ok(vec![OcrFrameOutput::default(); crops.len()]);
             }
             let target_lang = self.target_lang.clone();
-            let rec = self.ensure_fast_line_rec()?;
-            rec.recognize_batch(crops, &target_lang, cancel_flag)
+            let mut batch_out = {
+                let rec = self.ensure_fast_line_rec()?;
+                rec.recognize_batch(crops, &target_lang, cancel_flag)?
+            };
+
+            for (idx, out) in batch_out.iter_mut().enumerate() {
+                if out.text.is_empty() || cancel_flag.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if needs_dbnet_verification_for_rec_only(&out.text, out.confidence) {
+                    let padded = pad_crop_with_replicated_border(&crops[idx], 16);
+                    let det_boxes = self.detect_boxes_only(&padded, cancel_flag)?;
+                    let best_det_score = det_boxes
+                        .iter()
+                        .map(|b| b.score)
+                        .fold(0.0f32, f32::max);
+                    if best_det_score < 0.58
+                        || !is_plausible_text_box(
+                            &out.text,
+                            out.confidence,
+                            best_det_score,
+                            &target_lang,
+                        )
+                    {
+                        *out = OcrFrameOutput::default();
+                    }
+                }
+            }
+
+            Ok(batch_out)
         }
 
         pub fn recognize_gray(
@@ -1084,7 +1185,7 @@ mod imp {
                 if !res.boxes.is_null() && res.count > 0 {
                     let slice = std::slice::from_raw_parts(res.boxes, res.count);
                     for b in slice {
-                        if b.width >= 10.0 && b.height >= 8.0 && b.width >= b.height * 0.7 {
+                        if b.width >= 10.0 && b.height >= 8.0 && b.width >= b.height * 0.52 {
                             out.push(DetectedTextBox {
                                 x: b.x.max(0.0),
                                 y: b.y.max(0.0),
@@ -1233,6 +1334,12 @@ mod tests {
         assert!(!is_plausible_text_box("?7", 0.82, 0.79, "zh-Hans"));
         assert!(!is_plausible_text_box("12", 0.74, 0.70, "zh-Hans"));
         assert!(!is_plausible_text_box("I", 0.68, 0.70, "en"));
+        assert!(!is_plausible_text_box("一", 0.95, 0.90, "zh-Hans"));
+        assert!(!is_plausible_text_box("一一", 0.94, 0.90, "auto"));
+        assert!(!is_plausible_text_box("ー", 0.94, 0.90, "ja"));
+        assert!(!is_plausible_text_box("十", 0.92, 0.88, "zh-Hans"));
+        assert!(!is_plausible_text_box("川", 0.92, 0.88, "zh-Hans"));
+        assert!(!is_plausible_text_box("llll", 0.91, 0.88, "en"));
 
         assert!(is_plausible_text_box("真的吗？", 0.88, 0.82, "zh-Hans"));
         assert!(is_plausible_text_box("Wait 5 minutes?", 0.90, 0.85, "en"));
@@ -1250,10 +1357,22 @@ mod tests {
         let mut session = OcrSession::create("multi", |_| {}).expect("OcrSession init failed");
         let blank1 = image::RgbImage::from_pixel(240, 48, image::Rgb([0, 0, 0]));
         let blank2 = image::RgbImage::from_pixel(360, 48, image::Rgb([16, 16, 16]));
+        // Synthetic horizontal bars / criss-cross basketball net cords without text
+        let mut net_crop = image::RgbImage::from_pixel(280, 52, image::Rgb([28, 30, 34]));
+        for y in 0..52u32 {
+            for x in 40..240u32 {
+                if (x + y) % 14 <= 1 || (x + 52 - y) % 14 <= 1 || y == 25 || y == 26 {
+                    net_crop.put_pixel(x, y, image::Rgb([232, 235, 238]));
+                }
+            }
+        }
         let batch_out = session
-            .recognize_line_batch(&[blank1, blank2], &cancel)
-            .expect("recognize_line_batch on blanks failed");
-        assert_eq!(batch_out.len(), 2);
-        assert!(batch_out.iter().all(|o| o.text.is_empty()));
+            .recognize_line_batch(&[blank1, blank2, net_crop], &cancel)
+            .expect("recognize_line_batch failed");
+        assert_eq!(batch_out.len(), 3);
+        assert!(
+            batch_out.iter().all(|o| o.text.is_empty()),
+            "expected blanks and net cord pattern to produce empty text, got {batch_out:?}"
+        );
     }
 }

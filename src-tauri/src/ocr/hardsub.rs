@@ -20,7 +20,29 @@ use super::{
         compute_pixel_roi, compute_signature, count_emerged_glyph_cells, diff_signatures,
         lines_to_grid_bbox, prepare_hardsub_for_ocr, trim_anchor_line_horizontal_span,
     },
+    resolve_time_range,
 };
+
+/// Normalized `[t_start, t_end]` scan window shared by both hard-subtitle pipelines.
+#[derive(Copy, Clone, Debug)]
+struct ScanWindow {
+    t_start: f64,
+    t_end: Option<f64>,
+}
+
+impl ScanWindow {
+    fn span(&self, total_duration: f64) -> f64 {
+        (self.t_end.unwrap_or(total_duration) - self.t_start).max(0.1)
+    }
+
+    fn progress(&self, frame_time: f64, total_duration: f64) -> f64 {
+        ((frame_time - self.t_start).max(0.0) / self.span(total_duration)).clamp(0.0, 0.99)
+    }
+
+    fn is_past_end(&self, frame_time: f64) -> bool {
+        self.t_end.is_some_and(|e| frame_time > e)
+    }
+}
 
 /// Minimum fraction of downsampled ROI cells exhibiting high-contrast text-stroke gradients
 /// to consider an idle frame potentially containing burned-in subtitle text.
@@ -70,9 +92,24 @@ pub struct ProbedBox {
     pub height: f64,
 }
 
+/// Number of keyframes probed by Stage 1 for a given scan span (seconds). Dense enough that sparse
+/// wrapped 2nd subtitle lines (often only 10%–20% of cues) are still observed at least twice.
+fn probe_count_for_span(span: f64) -> usize {
+    if span >= 120.0 {
+        60
+    } else if span >= 20.0 {
+        36
+    } else {
+        16
+    }
+}
+
 /// Clusters detected horizontal text boxes from sampled keyframes into 1 or 2 tight single-line
-/// `OcrAnchor` bands (supporting both monolingual and bilingual subtitles while rejecting static
-/// corner TV logos/watermarks).
+/// `OcrAnchor` bands, supporting monolingual, bilingual AND sparse wrapped 2-line subtitles:
+/// - Merged 2-line DBNet boxes (`1.70x..2.75x` the dominant single-line height) are split into two
+///   virtual single-line boxes before clustering.
+/// - A companion band directly above/below the primary band is accepted with only 2 keyframe hits.
+/// - Static off-center corner TV logos/watermarks are rejected.
 pub fn cluster_boxes_into_anchors(boxes: &[ProbedBox], probed_frames: usize) -> Vec<OcrAnchor> {
     if boxes.is_empty() || probed_frames == 0 {
         return Vec::new();
@@ -81,7 +118,7 @@ pub fn cluster_boxes_into_anchors(boxes: &[ProbedBox], probed_frames: usize) -> 
     // 1. Filter out implausible giant graphics, tiny specks, and static off-center corner logos
     let mut filtered: Vec<ProbedBox> = Vec::with_capacity(boxes.len());
     for (i, b) in boxes.iter().enumerate() {
-        if b.height < 0.016 || b.height > 0.145 || b.width < 0.025 || b.width < b.height * 0.75 {
+        if b.height < 0.016 || b.height > 0.30 || b.width < 0.025 || b.width < b.height * 0.5 {
             continue;
         }
         let cx = b.x + b.width * 0.5;
@@ -107,8 +144,33 @@ pub fn cluster_boxes_into_anchors(boxes: &[ProbedBox], probed_frames: usize) -> 
         filtered.push(*b);
     }
 
-    if filtered.is_empty() {
+    // 2. Estimate the dominant single-line height from the lower-middle height percentile
+    let mut heights: Vec<f64> = filtered
+        .iter()
+        .map(|b| b.height)
+        .filter(|&h| h <= 0.145)
+        .collect();
+    if heights.is_empty() {
         return Vec::new();
+    }
+    heights.sort_by(f64::total_cmp);
+    let h_base = heights[(heights.len() - 1) * 2 / 5].max(1e-4);
+
+    // 3. Decompose merged 2-line boxes into two virtual single-line boxes
+    let mut line_boxes: Vec<ProbedBox> = Vec::with_capacity(filtered.len() + 8);
+    for b in filtered {
+        let ratio = b.height / h_base;
+        if (1.70..=2.75).contains(&ratio) {
+            let half = b.height * 0.5;
+            line_boxes.push(ProbedBox { height: half, ..b });
+            line_boxes.push(ProbedBox {
+                y: b.y + half,
+                height: half,
+                ..b
+            });
+        } else if ratio < 1.70 && b.height <= 0.145 {
+            line_boxes.push(b);
+        }
     }
 
     struct BandCluster {
@@ -119,14 +181,28 @@ pub fn cluster_boxes_into_anchors(boxes: &[ProbedBox], probed_frames: usize) -> 
         seen_probes: Vec<usize>,
     }
 
+    impl BandCluster {
+        fn center_y(&self) -> f64 {
+            self.cy_sum / (self.heights.len() as f64)
+        }
+        fn median_h(&self) -> f64 {
+            let mut hs = self.heights.clone();
+            hs.sort_by(f64::total_cmp);
+            hs[hs.len() / 2]
+        }
+        fn center_x(&self) -> f64 {
+            0.5 * (self.min_x + self.max_x)
+        }
+    }
+
     let mut clusters: Vec<BandCluster> = Vec::new();
-    for b in filtered {
+    for b in line_boxes {
         let cy = b.y + b.height * 0.5;
         let mut best_c: Option<usize> = None;
         let mut best_dist = f64::INFINITY;
 
         for (ci, c) in clusters.iter().enumerate() {
-            let avg_cy = c.cy_sum / (c.heights.len() as f64);
+            let avg_cy = c.center_y();
             let avg_h = c.heights.iter().sum::<f64>() / (c.heights.len() as f64);
             let h_ratio = b.height.max(avg_h) / b.height.min(avg_h).max(1e-4);
             let dy = (cy - avg_cy).abs();
@@ -156,45 +232,81 @@ pub fn cluster_boxes_into_anchors(boxes: &[ProbedBox], probed_frames: usize) -> 
         }
     }
 
-    // Rank clusters by unique keyframe hit count
+    if clusters.is_empty() {
+        return Vec::new();
+    }
+
+    // 4. Rank clusters by unique keyframe hit count, then pick primary + companion/secondary band
     clusters.sort_by(|a, b| b.seen_probes.len().cmp(&a.seen_probes.len()));
     let best_hits = clusters[0].seen_probes.len();
-    let min_required_hits = if probed_frames <= 4 {
+    let generic_min_hits = if probed_frames <= 4 {
         1
     } else {
         (best_hits / 4).max(2)
     };
+    let companion_min_hits = if probed_frames <= 4 { 1 } else { 2 };
 
-    let mut chosen: Vec<(f64, f64, f64, f64, usize)> = clusters
+    let p_cy = clusters[0].center_y();
+    let p_h = clusters[0].median_h().max(1e-4);
+
+    // Prefer a line stacked directly above/below the primary band (wrapped 2-line subtitle)
+    let companion = clusters
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, c)| {
+            let dist = (c.center_y() - p_cy).abs();
+            let h_ratio = c.median_h() / p_h;
+            c.seen_probes.len() >= companion_min_hits
+                && (0.75 * p_h..=2.35 * p_h).contains(&dist)
+                && (0.55..=1.50).contains(&h_ratio)
+                && (c.center_x() - 0.5).abs() <= 0.22
+        })
+        .max_by_key(|(_, c)| c.seen_probes.len())
+        .map(|(i, _)| i);
+
+    let secondary = companion.or_else(|| {
+        clusters
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, c)| c.seen_probes.len() >= generic_min_hits)
+            .map(|(i, _)| i)
+    });
+
+    let mut chosen_idx = vec![0usize];
+    if let Some(si) = secondary {
+        chosen_idx.push(si);
+    }
+
+    let mut chosen: Vec<(f64, f64, f64, f64, f64, usize)> = chosen_idx
         .into_iter()
-        .filter(|c| c.seen_probes.len() >= min_required_hits)
-        .take(2)
-        .map(|mut c| {
-            let cy = c.cy_sum / (c.heights.len() as f64);
-            c.heights.sort_by(f64::total_cmp);
-            let p75_idx = ((c.heights.len() - 1) * 3) / 4;
-            let ref_h = c.heights[p75_idx];
+        .map(|ci| {
+            let c = &clusters[ci];
+            let cy = c.center_y();
+            let mut hs = c.heights.clone();
+            hs.sort_by(f64::total_cmp);
+            let ref_h = hs[((hs.len() - 1) * 3) / 4];
             let padded_h = (ref_h * 1.48).clamp(0.038, 0.135);
             // Expand horizontal range generously so longer future lines are never clipped
             let x0 = c.min_x.min(0.08).clamp(0.02, 0.45);
             let x1 = c.max_x.max(0.92).clamp(0.55, 0.98);
-            (cy, padded_h, x0, x1, c.seen_probes.len())
+            (cy, padded_h, ref_h, x0, x1, c.seen_probes.len())
         })
         .collect();
 
-    if chosen.is_empty() {
-        return Vec::new();
-    }
-
-    // Sort top-to-bottom (e.g. bilingual line 1 above bilingual line 2)
+    // Sort top-to-bottom (e.g. wrapped line 1 above line 2, or bilingual top + bottom)
     chosen.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    // Prevent vertical overlap between adjacent bilingual anchors
+    // Prevent vertical overlap between adjacent anchors using the inter-glyph gap seam
+    // (protects taller CJK top line above shorter Latin bottom line from descender clipping)
     if chosen.len() == 2 {
         let bottom_of_top = chosen[0].0 + chosen[0].1 * 0.5;
         let top_of_bot = chosen[1].0 - chosen[1].1 * 0.5;
         if bottom_of_top > top_of_bot {
-            let mid = 0.5 * (chosen[0].0 + chosen[1].0);
+            let raw_bot_of_top = chosen[0].0 + chosen[0].2 * 0.5;
+            let raw_top_of_bot = chosen[1].0 - chosen[1].2 * 0.5;
+            let mid = 0.5 * (raw_bot_of_top + raw_top_of_bot);
             let top_y0 = (chosen[0].0 - chosen[0].1 * 0.5).clamp(0.0, mid - 0.02);
             let bot_y1 = (chosen[1].0 + chosen[1].1 * 0.5).clamp(mid + 0.02, 1.0);
             chosen[0].0 = 0.5 * (top_y0 + mid);
@@ -206,7 +318,7 @@ pub fn cluster_boxes_into_anchors(boxes: &[ProbedBox], probed_frames: usize) -> 
 
     chosen
         .into_iter()
-        .map(|(cy, h, x0, x1, hits)| {
+        .map(|(cy, h, _raw_h, x0, x1, hits)| {
             let y0 = (cy - h * 0.5).clamp(0.0, (1.0 - h).max(0.0));
             let clamped_h = h.min(1.0 - y0).max(0.03);
             OcrAnchor {
@@ -220,12 +332,14 @@ pub fn cluster_boxes_into_anchors(boxes: &[ProbedBox], probed_frames: usize) -> 
         .collect()
 }
 
-/// Stage 1 (`predet`): Seeks across ~24–28 keyframes of the video in < 1 second, runs DBNet
-/// detection-only on the subtitle candidate zone, and clusters discovered subtitle lines into
-/// tight `OcrAnchor` bands without requiring manual ROI selection.
+/// Stage 1 (`predet`): Seeks across 16–60 frames inside the selected `[start_time, end_time]`
+/// window, runs DBNet detection-only on the subtitle candidate zone, and clusters discovered
+/// subtitle lines into tight `OcrAnchor` bands without requiring manual ROI selection.
 pub fn probe_subtitle_anchors(
     path: &Path,
     video_stream_index: i32,
+    start_time: Option<f64>,
+    end_time: Option<f64>,
     ocr_session: &mut OcrSession,
     cancel_flag: &AtomicBool,
 ) -> Result<Vec<OcrAnchor>, String> {
@@ -241,12 +355,21 @@ pub fn probe_subtitle_anchors(
     }
 
     let duration = demuxer.duration().0.max(0.0);
-    let num_probes: usize = if duration >= 120.0 {
-        26
-    } else if duration >= 20.0 {
-        18
+    let (range_start, range_end_opt) = resolve_time_range(duration, start_time, end_time)?;
+    let user_restricted = range_start > 0.0 || range_end_opt.is_some();
+    let range_end = range_end_opt.unwrap_or(duration);
+    let span = (range_end - range_start).max(0.0);
+    let num_probes = probe_count_for_span(span);
+
+    // Full-movie scans skip OP/ED-heavy edges; explicit user ranges keep only a 1% inner margin
+    let (t_start, t_end) = if span > 4.0 {
+        if user_restricted {
+            (range_start + span * 0.01, range_end - span * 0.01)
+        } else {
+            (range_start + span * 0.05, range_end - span * 0.07)
+        }
     } else {
-        10
+        (range_start, range_end.max(range_start + 1.0))
     };
 
     let stream_info = *decoder.stream_info();
@@ -265,13 +388,7 @@ pub fn probe_subtitle_anchors(
     let mut probe_rgb = image::RgbImage::new(1, 1);
     let mut all_boxes: Vec<ProbedBox> = Vec::new();
     let mut actual_frames = 0usize;
-
-    let t_start = if duration > 4.0 { duration * 0.05 } else { 0.0 };
-    let t_end = if duration > 4.0 {
-        duration * 0.93
-    } else {
-        duration.max(1.0)
-    };
+    let mut last_grab_time = f64::NEG_INFINITY;
 
     for p_idx in 0..num_probes {
         if cancel_flag.load(Ordering::Relaxed) {
@@ -289,6 +406,8 @@ pub fn probe_subtitle_anchors(
             decoder.flush();
         }
 
+        // Decode forward from the preceding keyframe towards `target_t` (bounded) so that long-GOP
+        // videos still yield distinct sample times instead of repeating the same keyframe.
         let mut grabbed: Option<crate::media::frame::Video> = None;
         let mut pkts_tried = 0usize;
         while let Some((s_idx, pkt)) = demuxer.next_packet() {
@@ -297,11 +416,17 @@ pub fn probe_subtitle_anchors(
             }
             pkts_tried += 1;
             let _ = decoder.feed(&pkt);
-            if let Ok(Some(vf)) = decoder.try_receive() {
+            while let Ok(Some(vf)) = decoder.try_receive() {
+                let reached = vf.meta.time.0 + 0.05 >= target_t;
                 grabbed = Some(vf);
-                break;
+                if reached {
+                    break;
+                }
             }
-            if pkts_tried >= 64 {
+            let reached = grabbed
+                .as_ref()
+                .is_some_and(|f| f.meta.time.0 + 0.05 >= target_t);
+            if reached || pkts_tried >= 24 {
                 break;
             }
         }
@@ -309,6 +434,11 @@ pub fn probe_subtitle_anchors(
         let Some(vf) = grabbed else {
             continue;
         };
+        let grab_t = vf.meta.time.0;
+        if (grab_t - last_grab_time).abs() < 0.04 {
+            continue;
+        }
+        last_grab_time = grab_t;
 
         extractor.extract_rgb_for_ocr(&vf.decoded, px_search, false, &mut probe_rgb)?;
         let det_boxes = ocr_session.detect_boxes_only(&probe_rgb, cancel_flag)?;
@@ -324,17 +454,12 @@ pub fn probe_subtitle_anchors(
             let rel_w = (db.width / content_w).clamp(0.0, 1.0 - rel_x);
             let rel_h = (db.height / content_h).clamp(0.0, 1.0 - rel_y);
 
-            let full_x = search_roi.x + f64::from(rel_x) * search_roi.width;
-            let full_y = search_roi.y + f64::from(rel_y) * search_roi.height;
-            let full_w = f64::from(rel_w) * search_roi.width;
-            let full_h = f64::from(rel_h) * search_roi.height;
-
             all_boxes.push(ProbedBox {
                 probe_idx: p_idx,
-                x: full_x,
-                y: full_y,
-                width: full_w,
-                height: full_h,
+                x: search_roi.x + f64::from(rel_x) * search_roi.width,
+                y: search_roi.y + f64::from(rel_y) * search_roi.height,
+                width: f64::from(rel_w) * search_roi.width,
+                height: f64::from(rel_h) * search_roi.height,
             });
         }
     }
@@ -497,9 +622,9 @@ fn combine_multi_anchor_cues(mut per_anchor: Vec<Vec<FinalSrtCue>>) -> Vec<Final
             let overlap = (top.end.min(bot.end) - top.start.max(bot.start)).max(0.0);
             let bot_dur = (bot.end - bot.start).max(0.04);
             let min_dur = top_dur.min(bot_dur);
-            if overlap >= min_dur * 0.65
-                && (top.start - bot.start).abs() <= 0.40
-                && (top.end - bot.end).abs() <= 0.40
+            if overlap >= min_dur * 0.55
+                && (top.start - bot.start).abs() <= 0.65
+                && (top.end - bot.end).abs() <= 0.65
             {
                 matched_bi = Some(bi);
                 break;
@@ -568,6 +693,7 @@ fn run_anchor_fast_pipeline(
     path: &Path,
     video_stream_index: i32,
     anchors: &[OcrAnchor],
+    window: ScanWindow,
     sample_fps: f64,
     high_contrast: bool,
     similarity_threshold: f64,
@@ -592,6 +718,13 @@ fn run_anchor_fast_pipeline(
     let target_stream_idx = stream_info.index();
     let coarse_interval = 1.0 / sample_fps.clamp(1.0, 8.0);
     let ring_slot_interval = MIN_RING_SLOT_INTERVAL_SEC.min(coarse_interval * 0.5);
+
+    // Jump straight to the user-selected start point (skipping OP / earlier content entirely)
+    let hit_end = std::cell::Cell::new(false);
+    if window.t_start > 0.5 {
+        let _ = demuxer.seek_stream(units::Seconds(window.t_start), &stream_info);
+        video_dec.flush();
+    }
 
     struct CandidateSeg {
         anchor_idx: usize,
@@ -701,6 +834,13 @@ fn run_anchor_fast_pipeline(
             return Ok(true);
         }
         let frame_time = frame_time.max(0.0);
+        if frame_time + 0.02 < window.t_start {
+            return Ok(true);
+        }
+        if window.is_past_end(frame_time) {
+            hit_end.set(true);
+            return Ok(true);
+        }
         if frame_time + 0.000_5 < last_seen_frame_time && last_buffered_time.is_finite() {
             return Ok(true);
         }
@@ -928,19 +1068,20 @@ fn run_anchor_fast_pipeline(
         }
 
         if last_report.elapsed() >= Duration::from_millis(100) {
-            let prog = if total_duration > 0.0 {
-                (frame_time / total_duration).clamp(0.0, 0.99)
+            let prog = if total_duration > 0.0 || window.t_end.is_some() {
+                window.progress(frame_time, total_duration)
             } else if pkt_pos > 0 {
                 ((pkt_pos as f64) / total_bytes).clamp(0.0, 0.99)
             } else {
                 0.0
             };
             let wall = pipeline_start.elapsed().as_secs_f64().max(0.001);
+            let processed = (frame_time - window.t_start).max(0.0);
             let _ = channel.send(OcrEvent::Progress {
                 progress: prog,
                 current_time: frame_time,
                 recognized_count: recognized_valid_slices,
-                speed_up: frame_time / wall,
+                speed_up: processed / wall,
             });
             last_report = Instant::now();
         }
@@ -951,6 +1092,9 @@ fn run_anchor_fast_pipeline(
     while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
         if cancel_flag.load(Ordering::Relaxed) {
             return Ok(None);
+        }
+        if hit_end.get() {
+            break;
         }
         if pkt_stream_idx != target_stream_idx {
             continue;
@@ -966,6 +1110,9 @@ fn run_anchor_fast_pipeline(
                     if !step_frame(&decoded_frame, pkt_pos)? {
                         return Ok(None);
                     }
+                    if hit_end.get() {
+                        break;
+                    }
                 }
                 Err(ffmpeg::Error::Other { errno: EAGAIN }) | Err(ffmpeg::Error::Eof) => break,
                 Err(_) => break,
@@ -974,16 +1121,17 @@ fn run_anchor_fast_pipeline(
     }
 
     let _ = video_dec.send_eof();
-    while video_dec.receive_frame(&mut decoded_frame).is_ok() {
+    while !hit_end.get() && video_dec.receive_frame(&mut decoded_frame).is_ok() {
         if !step_frame(&decoded_frame, -1)? {
             return Ok(None);
         }
     }
 
+    let end_cap = window.t_end.unwrap_or(f64::INFINITY);
     for tr in &mut trackers {
         if let Some(trailing) = tr.active.take() {
             segments[trailing.seg_id].end =
-                last_seen_frame_time.max(trailing.start + 0.08);
+                last_seen_frame_time.min(end_cap).max(trailing.start + 0.08);
         }
     }
 
@@ -1031,6 +1179,7 @@ fn run_manual_roi_pipeline(
     path: &Path,
     video_stream_index: i32,
     roi: &OcrRoi,
+    window: ScanWindow,
     sample_fps: f64,
     high_contrast: bool,
     similarity_threshold: f64,
@@ -1057,6 +1206,13 @@ fn run_manual_roi_pipeline(
     let target_stream_idx = stream_info.index();
     let coarse_interval = 1.0 / sample_fps.clamp(1.0, 8.0);
     let ring_slot_interval = MIN_RING_SLOT_INTERVAL_SEC.min(coarse_interval * 0.5);
+
+    // Jump straight to the user-selected start point (skipping OP / earlier content entirely)
+    let hit_end = std::cell::Cell::new(false);
+    if window.t_start > 0.5 {
+        let _ = demuxer.seek_stream(units::Seconds(window.t_start), &stream_info);
+        video_dec.flush();
+    }
 
     struct ManualActiveSeg {
         start: f64,
@@ -1122,6 +1278,13 @@ fn run_manual_roi_pipeline(
             return Ok(true);
         }
         let frame_time = frame_time.max(0.0);
+        if frame_time + 0.02 < window.t_start {
+            return Ok(true);
+        }
+        if window.is_past_end(frame_time) {
+            hit_end.set(true);
+            return Ok(true);
+        }
         if frame_time + 0.000_5 < last_seen_frame_time && has_anchor {
             return Ok(true);
         }
@@ -1391,19 +1554,20 @@ fn run_manual_roi_pipeline(
         }
 
         if last_report.elapsed() >= Duration::from_millis(100) {
-            let prog = if total_duration > 0.0 {
-                (frame_time / total_duration).clamp(0.0, 0.99)
+            let prog = if total_duration > 0.0 || window.t_end.is_some() {
+                window.progress(frame_time, total_duration)
             } else if pkt_pos > 0 {
                 ((pkt_pos as f64) / total_bytes).clamp(0.0, 0.99)
             } else {
                 0.0
             };
             let wall = pipeline_start.elapsed().as_secs_f64().max(0.001);
+            let processed = (frame_time - window.t_start).max(0.0);
             let _ = channel.send(OcrEvent::Progress {
                 progress: prog,
                 current_time: frame_time,
                 recognized_count: raw_cues.len() + usize::from(active_seg.is_some()),
-                speed_up: frame_time / wall,
+                speed_up: processed / wall,
             });
             last_report = Instant::now();
         }
@@ -1413,6 +1577,9 @@ fn run_manual_roi_pipeline(
     while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
         if cancel_flag.load(Ordering::Relaxed) {
             return Ok(None);
+        }
+        if hit_end.get() {
+            break;
         }
         if pkt_stream_idx != target_stream_idx {
             continue;
@@ -1428,6 +1595,9 @@ fn run_manual_roi_pipeline(
                     if !step_frame(&decoded_frame, pkt_pos)? {
                         return Ok(None);
                     }
+                    if hit_end.get() {
+                        break;
+                    }
                 }
                 Err(ffmpeg::Error::Other { errno: EAGAIN }) | Err(ffmpeg::Error::Eof) => break,
                 Err(_) => break,
@@ -1436,14 +1606,15 @@ fn run_manual_roi_pipeline(
     }
 
     let _ = video_dec.send_eof();
-    while video_dec.receive_frame(&mut decoded_frame).is_ok() {
+    while !hit_end.get() && video_dec.receive_frame(&mut decoded_frame).is_ok() {
         if !step_frame(&decoded_frame, -1)? {
             return Ok(None);
         }
     }
 
     if let Some(mut trailing) = active_seg.take() {
-        trailing.end = last_seen_frame_time.max(trailing.start + 0.08);
+        let end_cap = window.t_end.unwrap_or(f64::INFINITY);
+        trailing.end = last_seen_frame_time.min(end_cap).max(trailing.start + 0.08);
         commit_seg(trailing, &mut raw_cues);
     }
 
@@ -1472,9 +1643,17 @@ pub fn run_hardsub_ocr(
     high_contrast: bool,
     language: &str,
     similarity_threshold: f64,
+    start_time: Option<f64>,
+    end_time: Option<f64>,
     cancel_flag: &Arc<AtomicBool>,
     channel: &Channel<OcrEvent>,
 ) -> Result<Option<(String, usize)>, String> {
+    let total_duration = demux::Demuxer::open(path)
+        .map(|d| d.duration().0.max(0.0))
+        .map_err(|e| format!("无法打开媒体文件：{e}"))?;
+    let (t_start, t_end) = resolve_time_range(total_duration, start_time, end_time)?;
+    let window = ScanWindow { t_start, t_end };
+
     let mut ocr_session = OcrSession::create(language, |msg| {
         let _ = channel.send(OcrEvent::Notice { message: msg });
     })?;
@@ -1484,9 +1663,16 @@ pub fn run_hardsub_ocr(
             preset_anchors.to_vec()
         } else {
             let _ = channel.send(OcrEvent::Notice {
-                message: "正在抽帧自动探测全片字幕行范围…".to_string(),
+                message: "正在抽帧自动探测字幕行范围…".to_string(),
             });
-            probe_subtitle_anchors(path, video_stream_index, &mut ocr_session, cancel_flag)?
+            probe_subtitle_anchors(
+                path,
+                video_stream_index,
+                start_time,
+                end_time,
+                &mut ocr_session,
+                cancel_flag,
+            )?
         };
 
         if cancel_flag.load(Ordering::Relaxed) {
@@ -1507,6 +1693,7 @@ pub fn run_hardsub_ocr(
                 path,
                 video_stream_index,
                 &anchors,
+                window,
                 sample_fps,
                 high_contrast,
                 similarity_threshold,
@@ -1525,6 +1712,7 @@ pub fn run_hardsub_ocr(
         path,
         video_stream_index,
         roi,
+        window,
         sample_fps,
         high_contrast,
         similarity_threshold,
@@ -1645,5 +1833,74 @@ mod tests {
         assert!(anchors[0].y < anchors[1].y);
         assert!(anchors[0].y + anchors[0].height <= anchors[1].y + 1e-6);
         assert!(anchors[0].width >= 0.80);
+    }
+
+    #[test]
+    fn detects_sparse_wrapped_second_line_and_splits_merged_two_line_boxes() {
+        let mut probed = Vec::new();
+        // 60 probes: primary bottom line on 40 keyframes
+        for p in 0..40 {
+            probed.push(ProbedBox {
+                probe_idx: p,
+                x: 0.30,
+                y: 0.880,
+                width: 0.40,
+                height: 0.045,
+            });
+        }
+        // Wrapped upper line seen separately on only 2 keyframes (far below best_hits / 4 = 10)
+        for p in [41, 47] {
+            probed.push(ProbedBox {
+                probe_idx: p,
+                x: 0.28,
+                y: 0.820,
+                width: 0.44,
+                height: 0.044,
+            });
+            probed.push(ProbedBox {
+                probe_idx: p,
+                x: 0.30,
+                y: 0.880,
+                width: 0.40,
+                height: 0.045,
+            });
+        }
+        // DBNet merged both lines into one tall box on 1 keyframe
+        probed.push(ProbedBox {
+            probe_idx: 52,
+            x: 0.27,
+            y: 0.820,
+            width: 0.46,
+            height: 0.105,
+        });
+
+        let anchors = cluster_boxes_into_anchors(&probed, 60);
+        assert_eq!(anchors.len(), 2, "expected wrapped 2-line anchors, got {anchors:?}");
+        assert!(anchors[0].y < anchors[1].y);
+        assert!(anchors[0].hit_count >= 3, "merged box should add a hit to line 1");
+        assert!(anchors[0].y + anchors[0].height <= anchors[1].y + 1e-6);
+    }
+
+    #[test]
+    fn resolves_and_validates_time_range() {
+        assert_eq!(resolve_time_range(100.0, None, None).unwrap(), (0.0, None));
+        assert_eq!(
+            resolve_time_range(100.0, Some(10.0), Some(80.0)).unwrap(),
+            (10.0, Some(80.0))
+        );
+        // End at/after media end collapses to `None` (scan to EOF)
+        assert_eq!(
+            resolve_time_range(100.0, Some(5.0), Some(120.0)).unwrap(),
+            (5.0, None)
+        );
+        assert!(resolve_time_range(100.0, Some(50.0), Some(50.05)).is_err());
+
+        let w = ScanWindow {
+            t_start: 10.0,
+            t_end: Some(30.0),
+        };
+        assert!((w.progress(20.0, 100.0) - 0.5).abs() < 1e-9);
+        assert!(w.is_past_end(30.5));
+        assert!(!w.is_past_end(29.9));
     }
 }

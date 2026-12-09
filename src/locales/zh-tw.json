@@ -800,6 +800,12 @@
     "similarity-d": "相鄰片段正規化編輯距離相似度達到該閾值時自動合併",
     "speedup": "速度",
     "start": "開始辨識並匯入 SRT",
+    "range-reset": "重設為全片",
+    "range-set-end": "終點設為預覽時間",
+    "range-set-start": "起點設為預覽時間",
+    "time-range": "辨識時間範圍",
+    "time-range-d": "只辨識該時間段內的字幕（可用於跳過片頭／片尾演職員表）；字幕行預偵測也只在該範圍內抽幀。預設讀取編輯器中已設定的入點／出點。",
+    "time-range-invalid": "結束時間必須晚於起始時間至少 0.2 秒",
     "use-playhead": "目前播放點",
     "vobsub-hint": "直接分離點陣圖串流與精確時間戳並自動裁切白邊辨識，無需掃描解碼影片畫面。",
     "vobsub-track": "VobSub 軌道"

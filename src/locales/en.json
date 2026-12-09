@@ -800,6 +800,12 @@
     "similarity-d": "Merge consecutive segments when normalized Levenshtein similarity meets threshold",
     "speedup": "Speed",
     "start": "Start OCR & Import SRT",
+    "range-reset": "Whole file",
+    "range-set-end": "End = preview time",
+    "range-set-start": "Start = preview time",
+    "time-range": "Time range",
+    "time-range-d": "Only recognize subtitles inside this range (e.g. to skip opening/ending credits). Subtitle line probing also samples only within this range. Defaults to the editor's In/Out points if set.",
+    "time-range-invalid": "End time must be at least 0.2 s after start time",
     "use-playhead": "Use playhead",
     "vobsub-hint": "Directly demuxes bitmap packets and exact timestamps with auto-crop padding—never scans or decodes the video stream.",
     "vobsub-track": "VobSub track"
