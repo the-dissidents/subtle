@@ -2,6 +2,10 @@
 
 本文档详细说明 `ocr-included` 分支在 `subtle` 中新增的两项核心字幕转换功能、涉及的代码改动清单、核心技术方案与跨平台（macOS Universal / Windows）构建说明。
 
+> 另见：
+> - 硬件解码器（`HardwareDecoder`）专项审计与修复说明：[`doc/HARDWARE_DECODER_IMPROVEMENTS.md`](./HARDWARE_DECODER_IMPROVEMENTS.md)
+> - Pull Request 提交说明汇总：[`doc/PULL_REQUEST_DESCRIPTION.md`](./PULL_REQUEST_DESCRIPTION.md)
+
 ---
 
 ## 一、功能概览
