@@ -31,6 +31,8 @@
 | `src-tauri/build.rs` | 修改 | 在 `x86_64-apple-darwin` 目标下自动编译 `src/ocr/macos_vision.m` 并链接 `Foundation` / `CoreGraphics` / `Vision` 框架，保障 `universal-apple-darwin` 打包通过。 |
 | `src-tauri/src/main.rs` | 修改 | 注册 `OcrTaskRegistry` 状态及 `ocr_get_languages`、`ocr_detect_anchors`、`ocr_grab_preview_frame`、`ocr_start_task`、`ocr_cancel_task` 5 个 Tauri 命令。 |
 | `src-tauri/src/media/demux.rs` | 修改 | 修复 `describe_streams()` 直接从 `stream.parameters().id()` 读取编码名，使 VobSub/PGS 等位图字幕轨能被正确识别。 |
+| `src-tauri/src/media/accel.rs` | 修改 | 修复 `HardwareDecoder` 中 `opaque` 堆内存泄漏、不支持硬解的 10-bit/4:4:4 规格自动无损回退软解、回传帧保留 `pkt_pos`/色彩空间元数据及目标缓冲安全复用。 |
+| `src-tauri/src/media/video.rs` | 修改 | 硬解激活时收敛帧级并发线程上限（`<= 3`）以大幅降低显存池占用与跳转延迟，并在中途回退软解时跳过冗余帧拷贝。 |
 | `src-tauri/src/ocr/mod.rs` | 新增 | OCR 模块入口、Tauri IPC 命令封装、`OcrAnchor` / `OcrRoi` / `OcrEvent` 类型定义（带 `ts-rs` 导出）、任务注册表与单帧预览解码。 |
 | `src-tauri/src/ocr/engine.rs` | 新增 | 双模式硬件加速 OCR 会话：提供轻量仅检测（`detect_boxes_only`）、免检测批量单行识别（`FastLineRecognizer` / `recognize_line_batch`）、完整检测+识别（`recognize_rgb`）、逐字符 CTC 低置信噪点剥离与离群杂框过滤；内置 Intel Mac `Vision.framework` 兼容层。 |
 | `src-tauri/src/ocr/macos_vision.m` | 新增 | 仅在 `x86_64-apple-darwin` 编译的 Objective-C 桥接，调用 macOS 系统内置 `VNRecognizeTextRequest`。 |
@@ -130,4 +132,4 @@ pnpm exec eslint src/App.svelte src/lib/API.ts src/lib/dialog/OcrDialog.svelte s
   ```powershell
   .\build-windows.ps1
   ```
-  > 注：Windows Release 产物 `src-tauri/target/release/subtle.exe` 链接了 DirectML，若将其单独复制到其他目录运行，请一并携带同目录下的 `DirectML.dll`。
+  > 注：ONNX Runtime 本身已完全静态链接进 `subtle.exe`；而 `DirectML.dll` 为微软闭源系统级 DX12 动态库（官方不提供静态 `.lib`）。在 Windows 11 24H2+ 系统中 `C:\Windows\System32\DirectML.dll` 已内置 `1.15.6+`，`subtle.exe` 可单文件直接运行；若拷贝至旧版 Windows 10 机器运行，请一并携带同目录下的 `DirectML.dll`（`1.15.4`）。

@@ -555,12 +555,6 @@ fn open_capped_video_decoder(
         .ok_or_else(|| format!("不支持的视频编码格式：{:?}", stream.parameters().id()))?;
 
     let mut decoder_ctx = codec::Context::new_with_codec(codec).decoder();
-    let capped_threads = (num_cpus::get() * 3 / 4).clamp(2, 8);
-    decoder_ctx.set_threading(codec::threading::Config {
-        kind: codec::threading::Type::Frame,
-        count: capped_threads,
-    });
-
     let accel_name = if cfg!(windows) {
         "d3d11va"
     } else if cfg!(target_os = "macos") {
@@ -578,6 +572,16 @@ fn open_capped_video_decoder(
     } else {
         None
     };
+
+    let capped_threads = if hw_accel.is_some() {
+        num_cpus::get().clamp(1, 3)
+    } else {
+        (num_cpus::get() * 3 / 4).clamp(2, 8)
+    };
+    decoder_ctx.set_threading(codec::threading::Config {
+        kind: codec::threading::Type::Frame,
+        count: capped_threads,
+    });
 
     decoder_ctx
         .set_parameters(stream.parameters())
@@ -851,15 +855,16 @@ fn run_anchor_fast_pipeline(
             return Ok(true);
         }
 
-        let frame: &ffmpeg::frame::Video = if hw_accel.is_some() {
-            if let Err(e) = accel::HardwareDecoder::transfer_frame(decoded_raw, &mut sw_frame) {
-                warn!("hardsub::run_anchor_fast_pipeline: hw frame transfer failed: {e}");
-                return Ok(true);
-            }
-            &sw_frame
-        } else {
-            decoded_raw
-        };
+        let frame: &ffmpeg::frame::Video =
+            if hw_accel.is_some() && accel::HardwareDecoder::is_hw_frame(decoded_raw) {
+                if let Err(e) = accel::HardwareDecoder::transfer_frame(decoded_raw, &mut sw_frame) {
+                    warn!("hardsub::run_anchor_fast_pipeline: hw frame transfer failed: {e}");
+                    return Ok(true);
+                }
+                &sw_frame
+            } else {
+                decoded_raw
+            };
         last_buffered_time = frame_time;
 
         for tr in &mut trackers {
@@ -1295,14 +1300,15 @@ fn run_manual_roi_pipeline(
             return Ok(true);
         }
 
-        let frame: &ffmpeg::frame::Video = if hw_accel.is_some() {
-            if accel::HardwareDecoder::transfer_frame(decoded_raw, &mut sw_frame).is_err() {
-                return Ok(true);
-            }
-            &sw_frame
-        } else {
-            decoded_raw
-        };
+        let frame: &ffmpeg::frame::Video =
+            if hw_accel.is_some() && accel::HardwareDecoder::is_hw_frame(decoded_raw) {
+                if accel::HardwareDecoder::transfer_frame(decoded_raw, &mut sw_frame).is_err() {
+                    return Ok(true);
+                }
+                &sw_frame
+            } else {
+                decoded_raw
+            };
         last_buffered_time = frame_time;
 
         if ring_len == RING_CAP {
