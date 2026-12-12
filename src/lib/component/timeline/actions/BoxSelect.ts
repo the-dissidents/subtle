@@ -14,9 +14,12 @@ export class BoxSelect extends TimelineAction {
 
     private deregister: () => void;
 
-    constructor(self: TimelineInput, layout: TimelineLayout, e0: MouseEvent) {
+    constructor(
+        self: TimelineInput, layout: TimelineLayout, e0: MouseEvent,
+        preserveSelection: boolean
+    ) {
         super(self, layout, e0);
-        this.origSelection = Selection.entries;
+        this.origSelection = preserveSelection ? Selection.entries : [];
         this.x1 = e0.offsetX + this.layout.manager.scroll[0];
         this.y1 = e0.offsetY + this.layout.manager.scroll[1];
         this.deregister = self.registerInterruptKey();

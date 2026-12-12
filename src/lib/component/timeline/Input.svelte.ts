@@ -428,12 +428,16 @@ export class TimelineInput {
                 }
             }
 
-            if (!e0.getModifierState(Basic.ctrlKey)) {
-                void Selection.clear(ChangeCause.Timeline);
+            const preserveSelection = e0.getModifierState(Basic.ctrlKey);
+            if (!preserveSelection) {
+                // Clear synchronously: `Selection.clear` awaits submitting the focused entry,
+                // which would let `BoxSelect` below capture the stale selection as its origin.
+                void Editing.submitFocusedEntry();
+                Selection.clearSync(ChangeCause.Timeline);
                 this.#selection.clear();
                 this.manager.requestRender();
             }
-            this.currentAction = new BoxSelect(this, this.layout, e0);
+            this.currentAction = new BoxSelect(this, this.layout, e0, preserveSelection);
             return true;
         }
 
