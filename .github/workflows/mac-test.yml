@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -29,15 +29,15 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare native dependencies
         run: |
-          test "$(uname -m)" = arm64
           rustup update stable
+          rustup target add aarch64-apple-darwin
           command -v nasm || brew install nasm
           git clone --depth 1 --branch release/7.1 https://github.com/FFmpeg/FFmpeg "$RUNNER_TEMP/ffmpeg"
           echo "FFMPEG_SOURCE_PATH=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
-      - run: pnpm exec tauri build --bundles app -- --locked
+      - run: pnpm exec tauri build --target aarch64-apple-darwin --bundles app -- --locked
       - name: Verify and archive Apple Silicon app
         run: |
-          app=src-tauri/target/release/bundle/macos/subtle.app
+          app=src-tauri/target/aarch64-apple-darwin/release/bundle/macos/subtle.app
           lipo "$app/Contents/MacOS/subtle" -verify_arch arm64
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
