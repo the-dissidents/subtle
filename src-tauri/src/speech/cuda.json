@@ -1,0 +1,4 @@
+[
+{"url":"https://download-r2.pytorch.org/whl/cu126/torch-2.8.0%2Bcu126-cp311-cp311-win_amd64.whl","path":"gpu/torch-2.8.0+cu126-cp311-cp311-win_amd64.whl","size":2915474854,"sha":"cfb2c640a8955fbd8686c056802f53a512b610c098960d6dad5800cbc16c02b6"},
+{"url":"https://download-r2.pytorch.org/whl/cu126/torchaudio-2.8.0%2Bcu126-cp311-cp311-win_amd64.whl","path":"gpu/torchaudio-2.8.0+cu126-cp311-cp311-win_amd64.whl","size":4242362,"sha":"48e19338f6fd24588cd5608b21087d00b80e30ddf054d9ce83f792a4b0025d7f"}
+]

@@ -1,5 +1,9 @@
 {
   "speech": {
+    "cudaInstall": "Installing NVIDIA CUDA libraries…",
+    "cudaInit": "Preparing GPU…",
+    "cudaReady": "CUDA ready",
+    "cudaError": "GPU unavailable or out of memory. Free GPU memory or select CPU to retry.",
     "authorize": "Checking Hugging Face access…",
     "verify": "Verifying cached files…",
     "unauthorized": "Hugging Face returned 401. Accept the model terms with the same account and paste a valid read token.",

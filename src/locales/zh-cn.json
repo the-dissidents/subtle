@@ -1,5 +1,9 @@
 {
   "speech": {
+    "cudaInstall": "正在安装 NVIDIA CUDA 运行库…",
+    "cudaInit": "正在初始化显卡…",
+    "cudaReady": "GPU 已就绪",
+    "cudaError": "GPU 不可用或显存不足。请释放显存或选用 CPU 后重试。",
     "authorize": "正在验证 Hugging Face 模型访问权限…",
     "verify": "正在校验本地缓存…",
     "unauthorized": "Hugging Face 返回 401。请确认已用同一账号接受模型条款，并重新粘贴有效的只读令牌。",

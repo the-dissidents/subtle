@@ -3,6 +3,7 @@ import gc
 import json
 import math
 import os
+import sys
 from pathlib import Path
 
 # Keep framework caches in the same private environment as the model files.
@@ -120,24 +121,30 @@ def progress(stage):
     return lambda percent: emit(stage, done=percent, total=100)
 
 
-def recognize(job, audio):
+def recognize(job, audio, device):
     import whisperx
     language = job["language"]
     emit("recognize")
-    model = whisperx.load_model(str(Path("asr").resolve()), "cpu", language=language,
-                               compute_type="float32", local_files_only=True,
+    # Only the speech recognizer uses optional FP16. Alignment and speaker
+    # clustering stay in full precision, and CPU always uses the FP32 baseline.
+    precision = "float16" if device == "cuda" and job.get("half") else "float32"
+    model = whisperx.load_model(str(Path("asr").resolve()), device, language=language,
+                               compute_type=precision, local_files_only=True,
                                threads=max(1, (os.cpu_count() or 2) // 2))
-    # Keep CPU inference at the single-segment baseline to bound peak memory.
+    # Keep the same decoding settings and bound activation memory on laptop GPUs.
     result = model.transcribe(audio, batch_size=1, language=language,
                               progress_callback=progress("recognize"))
     del model
     gc.collect()
+    if device == "cuda":
+        import torch
+        torch.cuda.empty_cache()
     if not result["segments"]:
         return result
     emit("align")
     aligner, metadata = whisperx.load_align_model(
-        language, "cpu", model_name=str(Path(language).resolve()))
-    return whisperx.align(result["segments"], aligner, metadata, audio, "cpu",
+        language, device, model_name=str(Path(language).resolve()))
+    return whisperx.align(result["segments"], aligner, metadata, audio, device,
                           progress_callback=progress("align"))
 
 
@@ -152,14 +159,33 @@ def transcribe(job):
 
     emit = report
     os.environ["NLTK_DATA"] = str(Path("nltk_data").resolve())
+    device = "cpu"
+    if job.get("gpu"):
+        emit("cudaInit")
+        # The CUDA wheel supplies the matching cuBLAS and cuDNN libraries for
+        # CTranslate2. Only change DLL search paths inside this isolated worker.
+        overlay = Path("cuda").resolve()
+        sys.path.insert(0, str(overlay))
+        os.environ["PATH"] = str(overlay / "torch/lib") + os.pathsep + os.environ["PATH"]
+        import torch
+        import ctranslate2
+        if not torch.cuda.is_available() or not ctranslate2.get_cuda_device_count():
+            emit("cudaError")
+            raise RuntimeError("CUDA unavailable")
+        device = "cuda"
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        emit("cudaReady")
     emit("decode")
     audio = decode(job)
-    result = recognize(job, audio)
+    result = recognize(job, audio, device)
     if result["segments"]:
         from whisperx.diarize import DiarizationPipeline, assign_word_speakers
         emit("speakers")
         gc.collect()
-        pipeline = DiarizationPipeline(model_name=str(Path("dia").resolve()), device="cpu")
+        if device == "cuda":
+            torch.cuda.empty_cache()
+        pipeline = DiarizationPipeline(model_name=str(Path("dia").resolve()), device=device)
         turns = pipeline(audio, progress_callback=progress("speakers"))
         result = assign_word_speakers(turns, result)
     review = any(not segment.get("words") or

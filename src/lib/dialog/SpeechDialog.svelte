@@ -14,7 +14,7 @@ interface Props {
   close: (result: Subtitles | null) => void;
 }
 
-interface Plan { bytes: number; auth: boolean }
+interface Plan { bytes: number; auth: boolean; available: boolean; device: string | null }
 interface Progress { stage: string; done?: number; total?: number }
 
 let { args, close }: Props = $props();
@@ -36,6 +36,9 @@ const initial = untrack(() => tracks.find(t => t.index === args[0]) ?? tracks[0]
 let track = $state(initial?.index);
 let language = $state(languages[initial?.languageCode] ?? 'en');
 let token = $state('');
+let device = $state('cuda32');
+let initialized = false;
+const gpu = $derived(device !== 'cpu');
 let plan = $state<Plan>();
 let busy = $state(false);
 let cancelled = $state(false);
@@ -49,10 +52,15 @@ const valid = $derived(start >= first && end > start && end <= last);
 
 async function refresh() {
   const requested = language;
+  const useGpu = gpu;
   plan = undefined;
   try {
-    const info = await invoke<Plan>('speech_plan', { language });
-    if (requested === language) plan = info;
+    const info = await invoke<Plan>('speech_plan', { language, gpu });
+    if (requested !== language || useGpu !== gpu) return;
+    // Only default to FP16 on hardware verified against the CPU transcript.
+    if (!initialized && info.device?.includes('RTX 4050 Laptop')) device = 'cuda16';
+    initialized = true;
+    plan = info;
   } catch (error) {
     status = $_('speech.' + String(error));
   }
@@ -83,7 +91,10 @@ async function run() {
   });
   try {
     const srt = await invoke<string>('speech_run', {
-      job: { media: player.source, language, track, start, end, offset, token: token.trim() },
+      job: {
+        media: player.source, language, track, start, end, offset,
+        gpu: gpu && plan.available, half: device === 'cuda16', token: token.trim(),
+      },
       channel,
     });
     if (closed || cancelled) return;
@@ -93,7 +104,7 @@ async function run() {
     else status = $_('ocrdialog.empty-result');
   } catch (error) {
     const code = String(error);
-    status = ['network', 'auth', 'unauthorized', 'forbidden', 'rateLimit',
+    status = ['network', 'auth', 'unauthorized', 'forbidden', 'rateLimit', 'cudaError',
       'checksum', 'space', 'busy', 'installError'].includes(code)
       ? $_('speech.' + code) : $_('speech.failed', { values: { stage: status } });
   } finally {
@@ -152,7 +163,20 @@ onMount(async () => {
         <button disabled={busy} onclick={() => end = Playback.toMediaTime(Playback.position)}>{$_('ocrdialog.range-set-end')}</button>
       </div>
       {#if !valid}<span>{$_('ocrdialog.time-range-invalid')}</span>{/if}
-      <div>WhisperX · large-v3 · CPU · {$_('speech.local')}</div>
+      <div class="row">
+        WhisperX · large-v3
+        {#if plan?.available}
+          <select aria-label="Device" title={plan.device ?? ''} disabled={busy} bind:value={device}
+            onchange={() => queueMicrotask(() => void refresh())}>
+            <option value="cuda16">NVIDIA CUDA · FP16</option>
+            <option value="cuda32">NVIDIA CUDA · FP32</option>
+            <option value="cpu">CPU · FP32</option>
+          </select>
+        {:else}
+          CPU
+        {/if}
+      </div>
+      <div>{$_('speech.local')}</div>
       {#if plan?.auth && !busy}
         <div class="row">
           <button onclick={() => openUrl('https://huggingface.co/pyannote/speaker-diarization-community-1')}>{$_('speech.terms')}</button>

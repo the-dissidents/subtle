@@ -67,6 +67,23 @@ def download(item, token, advance):
     part.replace(path)
 
 
+def install_cuda(wheels):
+    # The overlay shadows torch and torchaudio for this worker only. Keep the
+    # previous CPU installation intact if the download or extraction is interrupted.
+    emit("cudaInstall")
+    target = Path("cuda")
+    target.mkdir(exist_ok=True)
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as archive:
+            archive.extractall(target)
+    subprocess.run([sys.executable, "-I", "-B", "-c",
+                    "import sys; sys.path.insert(0, 'cuda'); import torch, torchaudio; "
+                    "assert torch.version.cuda == '12.6'"], check=True, stdout=sys.stderr)
+    (target / "ready").touch()
+    for wheel in wheels:
+        Path(wheel).unlink(missing_ok=True)
+
+
 def install(items, token):
     # Probe the small gated config before hashing gigabytes of cached weights.
     config = next((i for i in items if i["path"] == "dia/config.yaml"), None)
@@ -87,7 +104,11 @@ def install(items, token):
             pending.append(item)
         checked += item["size"]
     total = sum(i["size"] for i in pending)
-    if shutil.disk_usage(".").free < total + (2_000_000_000 if not Path("ready").exists() else 0):
+    gpu_wheels = [i["path"] for i in items if i["path"].startswith("gpu/")]
+    unpack = 6_000_000_000 if gpu_wheels else 0
+    if not Path("ready").exists():
+        unpack += 2_000_000_000
+    if shutil.disk_usage(".").free < total + unpack:
         raise OSError("space")
     # Check gated access before starting multi-gigabyte downloads.
     pending.sort(key=lambda i: not i["path"].startswith("dia/"))
@@ -116,8 +137,13 @@ def install(items, token):
         with zipfile.ZipFile("punkt_tab.zip") as archive:
             archive.extractall("nltk_data/tokenizers")
         Path("nltk_data/ready").touch()
-    if Path("ready").exists():
-        return
+    if not Path("ready").exists():
+        install_cpu(items)
+    if gpu_wheels:
+        install_cuda(gpu_wheels)
+
+
+def install_cpu(items):
     emit("install")
     # Install only verified wheels. An interrupted install is rebuilt on retry.
     wheels = [i["path"] for i in items if i["path"].startswith("wheels/")]
@@ -153,4 +179,10 @@ if __name__ == "__main__":
         emit("checksum")
         sys.exit(1)
     if "media" in job:
-        transcribe(job)
+        try:
+            transcribe(job)
+        except (RuntimeError, ImportError, OSError, MemoryError) as error:
+            if job.get("gpu") and any(key in str(error).lower() for key in
+                                      ("cuda", "cudnn", "cublas", "out of memory")):
+                emit("cudaError")
+            raise

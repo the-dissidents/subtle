@@ -85,26 +85,61 @@ fn prepared(dir: &Path) -> bool {
     dir.join("ready").exists() && interpreter(dir).is_file()
 }
 
-fn required(dir: &Path, language: &str) -> Result<Vec<File>, String> {
+// Keep the CPU environment usable while the optional CUDA wheels are installed.
+fn required(dir: &Path, language: &str, gpu: bool) -> Result<Vec<File>, String> {
     let mut files = manifest(language)?;
     if prepared(dir) {
         files.retain(|f| !f.path.starts_with("wheels/") && f.path != "runtime.tar.gz");
     }
+    if gpu && !dir.join("cuda/ready").is_file() {
+        files.extend(
+            serde_json::from_str::<Vec<File>>(include_str!("cuda.json")).map_err(|_| "manifest")?,
+        );
+    }
     Ok(files)
 }
 
+fn nvidia_device() -> Option<&'static str> {
+    static DEVICE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    DEVICE
+        .get_or_init(|| {
+            if !cfg!(windows) {
+                return None;
+            }
+            let output = command("nvidia-smi.exe")
+                .args(["--query-gpu=name", "--format=csv,noheader"])
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let names = String::from_utf8_lossy(&output.stdout);
+            names
+                .lines()
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .as_deref()
+}
+
 #[tauri::command]
-pub fn speech_plan(language: String) -> Result<Value, String> {
+pub async fn speech_plan(language: String, gpu: bool) -> Result<Value, String> {
+    let device = tauri::async_runtime::spawn_blocking(nvidia_device)
+        .await
+        .unwrap_or(None);
+    let available = device.is_some();
     let dir = root()?;
     let mut bytes = 0;
     let mut auth = false;
-    for file in required(&dir, &language)? {
+    for file in required(&dir, &language, gpu && available)? {
         if fs::metadata(dir.join(&file.path)).map(|m| m.len()).ok() != Some(file.size) {
             bytes += file.size;
             auth |= file.path.starts_with("dia/");
         }
     }
-    Ok(json!({"bytes":bytes,"auth":auth}))
+    Ok(json!({"bytes":bytes,"auth":auth,"available":available,"device":device}))
 }
 
 // Only one writer may prepare or use the versioned environment at a time.
@@ -175,6 +210,8 @@ fn execute(
 
 #[derive(Deserialize, Serialize)]
 pub struct Job {
+    gpu: bool,
+    half: bool,
     media: String,
     language: String,
     track: usize,
@@ -188,7 +225,10 @@ fn run(job: Job, channel: Channel<Value>) -> Result<String, String> {
     let _guard = BUSY.try_lock().map_err(|_| "busy")?;
     CANCELLED.store(false, Ordering::Release);
     let dir = root()?;
-    let items = required(&dir, &job.language)?;
+    if job.gpu && nvidia_device().is_none() {
+        return Err("cudaError".into());
+    }
+    let items = required(&dir, &job.language, job.gpu)?;
     if !Path::new(&job.media).is_file() || job.end <= job.start {
         return Err("decode".into());
     }
