@@ -1,0 +1,43 @@
+name: Subtle macOS test build
+on:
+  push:
+    branches: [feature/whisperx-local]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - run: python3 -m unittest discover -s src-tauri/src/speech
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare native dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          rustup update stable
+          command -v nasm || brew install nasm
+          git clone --depth 1 --branch release/7.1 https://github.com/FFmpeg/FFmpeg "$RUNNER_TEMP/ffmpeg"
+          echo "FFMPEG_SOURCE_PATH=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+      - run: pnpm exec tauri build --bundles app -- --locked
+      - name: Verify and archive Apple Silicon app
+        run: |
+          app=src-tauri/target/release/bundle/macos/subtle.app
+          lipo -verify_arch arm64 "$app/Contents/MacOS/subtle"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" subtle-mac-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: subtle-mac-arm64
+          path: subtle-mac-arm64.zip
+          if-no-files-found: error
