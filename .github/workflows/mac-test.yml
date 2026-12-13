@@ -20,6 +20,12 @@ jobs:
         with:
           version: 10
       - run: python3 -m unittest discover -s src-tauri/src/speech
+      # pnpm-lock.yaml references the sibling local-deps package by file path.
+      - name: Restore pinned workspace dependency
+        run: |
+          git init ../tauri-utils
+          git -C ../tauri-utils fetch --depth 1 https://github.com/the-dissidents/tauri-utils.git 51de984d5b97638b9966c1fdbe89f0b6c4cfc7c6
+          git -C ../tauri-utils checkout --detach FETCH_HEAD
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Prepare native dependencies
         run: |

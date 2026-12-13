@@ -263,9 +263,10 @@ fn run(job: Job, channel: Channel<Value>) -> Result<String, String> {
         .current_dir(&dir)
         .env("HF_HUB_OFFLINE", "1")
         .env("PYANNOTE_METRICS_ENABLED", "0")
+        // Reuse bytecode in the private runtime across jobs. Recompiling the
+        // entire Torch/WhisperX import tree penalizes short clips in particular.
         .args([
             "-I",
-            "-B",
             "-c",
             concat!(
                 include_str!("transcribe.py"),
