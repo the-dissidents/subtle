@@ -41,6 +41,7 @@ let busy = $state(false);
 let cancelled = $state(false);
 let status = $state('');
 let progress = $state<number>();
+let seconds = $state(0);
 let result = $state.raw<Subtitles | null>(null);
 let review = $state(false);
 let closed = false;
@@ -72,6 +73,8 @@ async function run() {
   review = false;
   cancelled = false;
   status = $_('speech.prepare');
+  seconds = 0;
+  const timer = setInterval(() => seconds++, 1000);
   const channel = new Channel<Progress>(event => {
     if (closed || cancelled) return;
     if (event.stage === 'review') review = true;
@@ -90,9 +93,11 @@ async function run() {
     else status = $_('ocrdialog.empty-result');
   } catch (error) {
     const code = String(error);
-    status = ['network', 'auth', 'checksum', 'space', 'busy', 'installError'].includes(code)
+    status = ['network', 'auth', 'unauthorized', 'forbidden', 'rateLimit',
+      'checksum', 'space', 'busy', 'installError'].includes(code)
       ? $_('speech.' + code) : $_('speech.failed', { values: { stage: status } });
   } finally {
+    clearInterval(timer);
     token = '';
     busy = false;
     progress = undefined;
@@ -157,7 +162,7 @@ onMount(async () => {
           <input type="password" autocomplete="off" bind:value={token} placeholder="hf_…" />
         </label>
       {/if}
-      {#if status}<span role="status">{status}</span>{/if}
+      {#if status}<strong role="status">{status}{busy ? ' · ' + seconds + ' s' : ''}</strong>{/if}
       {#if review && !busy && result}
         <button onclick={() => dialog.close('done')}>{$_('speech.accept')}</button>
       {:else if busy}

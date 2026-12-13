@@ -1,5 +1,10 @@
 {
   "speech": {
+    "authorize": "正在確認 Hugging Face 模型權限…",
+    "verify": "正在驗證本機快取…",
+    "unauthorized": "Hugging Face 回傳 401。請確認已用同一帳號接受模型條款，並重新貼上有效的唯讀權杖。",
+    "forbidden": "Hugging Face 回傳 403。請檢查模型存取申請及權杖對受限公開儲存庫的讀取權限。",
+    "rateLimit": "下載請求過多（429），請稍後重試。",
     "review": "部分對白僅有片段時間，或說話人歸屬不確定。請在匯入後複核。",
     "accept": "匯入並複核",
     "title": "語音轉字幕",

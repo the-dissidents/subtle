@@ -1,5 +1,10 @@
 {
   "speech": {
+    "authorize": "正在验证 Hugging Face 模型访问权限…",
+    "verify": "正在校验本地缓存…",
+    "unauthorized": "Hugging Face 返回 401。请确认已用同一账号接受模型条款，并重新粘贴有效的只读令牌。",
+    "forbidden": "Hugging Face 返回 403。请检查模型访问申请和令牌对受限公开仓库的读取权限。",
+    "rateLimit": "下载请求过多（429），请稍后重试。",
     "review": "部分对白只能使用片段时间，或说话人归属不确定。请在导入后复核。",
     "accept": "导入并复核",
     "title": "语音转字幕",

@@ -1,5 +1,10 @@
 {
   "speech": {
+    "authorize": "Checking Hugging Face access…",
+    "verify": "Verifying cached files…",
+    "unauthorized": "Hugging Face returned 401. Accept the model terms with the same account and paste a valid read token.",
+    "forbidden": "Hugging Face returned 403. Check model access and token permissions for gated public repositories.",
+    "rateLimit": "Too many requests (429). Try again later.",
     "review": "Some lines have only approximate timing or uncertain speaker labels. Review them after import.",
     "accept": "Import for review",
     "title": "Speech to subtitles",

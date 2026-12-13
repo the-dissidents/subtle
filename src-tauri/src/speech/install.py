@@ -9,6 +9,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 import zipfile
 import time
 
@@ -30,18 +31,30 @@ def valid(path, item):
     return digest.hexdigest() == item["sha"]
 
 
+class ModelRedirect(urllib.request.HTTPRedirectHandler):
+    """Keep authentication on Hub redirects, never on signed CDN URLs."""
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(request, fp, code, msg, headers, newurl)
+        auth = request.get_header("Authorization")
+        target = urlsplit(newurl)
+        if redirected and auth and (target.scheme, target.netloc) == ("https", "huggingface.co"):
+            redirected.add_unredirected_header("Authorization", auth)
+        return redirected
+
+
 def download(item, token, advance):
     path = Path(item["path"])
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
     request = urllib.request.Request(item["url"])
     if path.parts[0] == "dia":
-        # Never forward the credential to a redirected storage host.
+        # Only the protected model requires a token.
         request.add_unredirected_header("Authorization", "Bearer " + token)
     offset = part.stat().st_size if part.exists() else 0
     if 0 < offset < item["size"]:
         request.add_header("Range", f"bytes={offset}-")
-    with urllib.request.urlopen(request, timeout=90) as response:
+    opener = urllib.request.build_opener(ModelRedirect)
+    with opener.open(request, timeout=25) as response:
         with part.open("ab" if response.status == 206 else "wb") as stream:
             if response.status == 206:
                 advance(offset)
@@ -55,15 +68,24 @@ def download(item, token, advance):
 
 
 def install(items, token):
+    # Probe the small gated config before hashing gigabytes of cached weights.
+    config = next((i for i in items if i["path"] == "dia/config.yaml"), None)
+    if config and not Path(config["path"]).exists():
+        emit("authorize")
+        download(config, token, lambda _: None)
     pending = []
+    checked = 0
+    total_size = sum(i["size"] for i in items)
     for item in items:
         path = Path(item["path"])
+        emit("verify", done=checked, total=total_size)
         if not valid(path, item):
             # Never silently replace a corrupt cache without a new size confirmation.
             if path.exists() and path.stat().st_size == item["size"]:
                 path.unlink()
                 raise ValueError("checksum")
             pending.append(item)
+        checked += item["size"]
     total = sum(i["size"] for i in pending)
     if shutil.disk_usage(".").free < total + (2_000_000_000 if not Path("ready").exists() else 0):
         raise OSError("space")
@@ -82,6 +104,8 @@ def install(items, token):
                 emit("download", done=done, total=total)
                 updated = now
 
+    if pending:
+        emit("download", done=0, total=total)
     if pending and pending[0]["path"].startswith("dia/"):
         download(pending.pop(0), token, advance)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -114,9 +138,9 @@ if __name__ == "__main__":
     try:
         install(job["items"], job.pop("token", ""))
     except urllib.error.HTTPError as error:
-        emit("auth" if error.code in (401, 403) else "network")
+        emit({401: "unauthorized", 403: "forbidden", 429: "rateLimit"}.get(error.code, "network"))
         sys.exit(1)
-    except urllib.error.URLError:
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
         emit("network")
         sys.exit(1)
     except subprocess.CalledProcessError:
