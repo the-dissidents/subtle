@@ -55,12 +55,15 @@ const IDLE_MAD_THRESH: f32 = 8.0;
 const IDLE_XOR_THRESH: f32 = 0.014;
 /// Maximum seconds an active subtitle segment may skip OCR before running a verification slice.
 const MAX_UNVERIFIED_SPAN_SEC: f64 = 1.25;
-/// Minimum spacing between frames buffered into the transition ring (`~16 fps` = ±31ms precision).
-/// Checked on `AVFrame::pts()` BEFORE GPU->CPU `HardwareDecoder::transfer_frame`, skipping ~75%
-/// of redundant PCIe VRAM readbacks on 60fps videos!
-const MIN_RING_SLOT_INTERVAL_SEC: f64 = 0.060;
-/// Fixed ring-buffer capacity holding intermediate ROI frames between two coarse sample steps.
-const RING_CAP: usize = 24;
+/// Minimum spacing between frames buffered into the transition ring (`~31 fps` = frame-exact on
+/// 23.976 / 24 / 25 / 29.97 / 30 fps videos, and 33ms spacing skipping 50% of VRAM transfers on 60fps).
+/// Checked on `AVFrame::pts()` BEFORE GPU->CPU `HardwareDecoder::transfer_frame` with zero extra OCR!
+const MIN_RING_SLOT_INTERVAL_SEC: f64 = 0.032;
+/// Fixed ring-buffer capacity holding intermediate ROI frames across a coarse sample step (plus overlap).
+const RING_CAP: usize = 48;
+/// Sliding tail slots (~130ms) retained across idle coarse ticks so faint fade-ins beginning just
+/// before a coarse check are never clipped or absorbed into `idle_anchor_sig`.
+const IDLE_OVERLAP_SLOTS: usize = 4;
 /// Maximum number of tightly-trimmed single-line crops processed per batched ONNX recognition call.
 const REC_BATCH_SIZE: usize = 8;
 
@@ -503,20 +506,141 @@ fn binary_search_active_change_slot(
     lo
 }
 
+/// Continuous `[0.0, 1.0]` estimator of how much of the confirmed subtitle inside `bbox` (`full_sig`)
+/// has already materialized in `candidate` relative to `idle_anchor`:
+/// - Combines a 2D patch-correlated least-squares luminance projection (linearly sensitive down to
+///   ~15% fade-in opacity, long before binary glyph thresholds fire at ~65% opacity!) with
+///   `idle_anchor`-independent outlined-glyph presence (for simultaneous scene-cut subtitle entries).
+fn estimate_local_onset_progress(
+    idle_anchor: &RoiSignature,
+    full_sig: &RoiSignature,
+    bbox: GridBBox,
+    candidate: &RoiSignature,
+) -> Option<f32> {
+    let gw = full_sig.grid_w as usize;
+    let gh = full_sig.grid_h as usize;
+    if gw == 0
+        || full_sig.grid_w != candidate.grid_w
+        || full_sig.grid_h != candidate.grid_h
+        || full_sig.luma.len() != candidate.luma.len()
+    {
+        return None;
+    }
+
+    // 1. Scene-cut-resilient binary glyph/stroke presence normalized against `idle_anchor`
+    let s_peak = check_active_subtitle_presence(full_sig, bbox, full_sig).presence_score;
+    let s_idle = if idle_anchor.grid_w == full_sig.grid_w && idle_anchor.grid_h == full_sig.grid_h {
+        check_active_subtitle_presence(full_sig, bbox, idle_anchor).presence_score
+    } else {
+        0.0
+    };
+    let binary_alpha = if s_peak > s_idle + 0.16 {
+        let s_cand = check_active_subtitle_presence(full_sig, bbox, candidate).presence_score;
+        ((s_cand - s_idle) / (s_peak - s_idle)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    // 2. Continuous 2D luminance subspace projection `alpha = <L_cand - L_idle, L_full - L_idle> / ||L_full - L_idle||^2`
+    //    gated by 2D patch cosine correlation so uncorrelated background motion never triggers!
+    let mut luma_alpha = 0.0f32;
+    if idle_anchor.grid_w == full_sig.grid_w
+        && idle_anchor.grid_h == full_sig.grid_h
+        && idle_anchor.luma.len() == full_sig.luma.len()
+    {
+        let x0 = (bbox.gx0 as usize).min(gw);
+        let y0 = (bbox.gy0 as usize).min(gh);
+        let x1 = (bbox.gx1 as usize).clamp(x0, gw);
+        let y1 = (bbox.gy1 as usize).clamp(y0, gh);
+
+        let mut dot: i64 = 0;
+        let mut full_sq: i64 = 0;
+        let mut cand_bbox_sq: i64 = 0;
+        let mut active_cells = 0usize;
+
+        for y in y0..y1 {
+            let row = y * gw;
+            for x in x0..x1 {
+                let idx = row + x;
+                let li = i64::from(idle_anchor.luma[idx]);
+                let lc = i64::from(candidate.luma[idx]);
+                let dc = lc - li;
+                cand_bbox_sq += dc * dc;
+
+                if full_sig.glyph_mask[idx] != 0 || full_sig.stroke_mask[idx] != 0 {
+                    let lf = i64::from(full_sig.luma[idx]);
+                    let df = lf - li;
+                    if df.abs() >= 18 {
+                        dot += dc * df;
+                        full_sq += df * df;
+                        active_cells += 1;
+                    }
+                }
+            }
+        }
+
+        if active_cells >= 6 && full_sq > 0 && dot > 0 && cand_bbox_sq > 0 {
+            let denom_corr = ((full_sq as f64) * (cand_bbox_sq as f64)).sqrt();
+            let cosine_corr = (dot as f64) / denom_corr.max(1.0);
+            if cosine_corr >= 0.45 {
+                luma_alpha = ((dot as f64) / (full_sq as f64)).clamp(0.0, 1.0) as f32;
+            }
+        }
+    }
+
+    if s_peak <= s_idle + 0.16 && luma_alpha == 0.0 {
+        // Confirm whether `full_sig` itself actually had enough contrast over `idle_anchor`
+        let self_check_ok = idle_anchor.grid_w == full_sig.grid_w
+            && idle_anchor.luma.len() == full_sig.luma.len()
+            && count_emerged_glyph_cells(idle_anchor, full_sig) >= 4;
+        if !self_check_ok {
+            return None;
+        }
+    }
+
+    Some(luma_alpha.max(binary_alpha))
+}
+
 /// Binary-searches `slots[..count]` during idle (no active subtitle) scanning to pinpoint the
-/// exact millisecond frame where new subtitle strokes/glyphs emerged relative to `idle_anchor`.
+/// earliest frame where the newly detected subtitle (`target_bbox` in `slots[count - 1]`) began
+/// appearing relative to `idle_anchor`, immune to unrelated background motion outside `target_bbox`.
 fn binary_search_idle_onset_slot(
     slots: &mut [RoiSlot],
     count: usize,
     idle_anchor: &RoiSignature,
+    target_bbox: Option<GridBBox>,
 ) -> usize {
     if count <= 1 {
         return 0;
     }
 
     let curr_sig = slots[count - 1].ensure_signature().clone();
+
+    if let Some(bbox) = target_bbox
+        && let Some(peak_prog) =
+            estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, &curr_sig)
+        && peak_prog >= 0.50
+    {
+        // Trigger as soon as continuous local glyph opacity reaches 18% of full contrast
+        let onset_cut = (0.18 * peak_prog).clamp(0.14, 0.35);
+        let mut lo = 0usize;
+        let mut hi = count - 1;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let mid_sig = slots[mid].ensure_signature();
+            let mid_prog = estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, mid_sig)
+                .unwrap_or(0.0);
+            if mid_prog >= onset_cut {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        return lo;
+    }
+
     let total_emerged = count_emerged_glyph_cells(idle_anchor, &curr_sig);
-    let glyph_thresh = (total_emerged / 2).clamp(5, 12);
+    let glyph_thresh = (total_emerged / 3).clamp(4, 10);
 
     let mut lo = 0usize;
     let mut hi = count - 1;
@@ -529,7 +653,7 @@ fn binary_search_idle_onset_slot(
 
         let onset_started = emerged >= glyph_thresh
             || (dist_idle.is_significant_change(IDLE_MAD_THRESH, IDLE_XOR_THRESH)
-                && dist_curr.stroke_xor <= dist_idle.stroke_xor + 0.005);
+                && dist_curr.stroke_xor <= dist_idle.stroke_xor + 0.008);
 
         if onset_started {
             hi = mid;
@@ -540,16 +664,186 @@ fn binary_search_idle_onset_slot(
     lo
 }
 
+/// Estimates and subtracts causal onset detection delay `(t_raw - t_true)` without extra OCR calls:
+/// 1. Sub-interval sampling & frame-burn quantization compensation inside `(t_last_absent, t_first_present]`
+///    (aligns to the unbiased half-frame midpoint `(t0 + t1)/2`, matching Aegisub frame-timing convention
+///    and ensuring `entry.start <= frame.time` in `subtle`'s `SubtitleRenderer`).
+/// 2. Multi-frame fade-in ramp slope back-extrapolation when consecutive ring slots exhibit a rising
+///    continuous opacity ramp (`r1 -> r2`), recovering the sub-threshold `0%`-opacity fade start.
+fn locate_compensated_onset(
+    slots: &mut [RoiSlot],
+    count: usize,
+    idle_anchor: &RoiSignature,
+    last_idle_time: f64,
+    target_bbox: Option<GridBBox>,
+    frame_dur: f64,
+    min_allowed_time: f64,
+) -> (usize, f64) {
+    if count == 0 {
+        return (0, min_allowed_time.max(0.0));
+    }
+
+    let split_idx = binary_search_idle_onset_slot(slots, count, idle_anchor, target_bbox);
+    let raw_t1 = slots[split_idx].time;
+    let eff_fd = frame_dur.clamp(0.008, 0.085);
+
+    let has_valid_t0 = split_idx > 0 || (last_idle_time.is_finite() && last_idle_time < raw_t1);
+    let t0 = if split_idx > 0 {
+        slots[split_idx - 1].time
+    } else if has_valid_t0 {
+        last_idle_time
+    } else {
+        (raw_t1 - eff_fd).max(min_allowed_time)
+    };
+    let gap = (raw_t1 - t0).max(0.0);
+
+    // Measure continuous local opacity `r1` at `split_idx` (and `r2` at `split_idx + 1` for fade slope)
+    let (r1, fade_extra) = if let Some(bbox) = target_bbox {
+        let curr_sig = slots[count - 1].ensure_signature().clone();
+        let norm_r1 = {
+            let sig1 = slots[split_idx].ensure_signature();
+            estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, sig1).unwrap_or(1.0)
+        };
+
+        // Detect genuine rising fade-in ramp across `split_idx -> split_idx + 1`
+        let ramp_back = if norm_r1 < 0.76 && split_idx + 1 < count {
+            let t2 = slots[split_idx + 1].time;
+            let dt12 = t2 - raw_t1;
+            let norm_r2 = {
+                let sig2 = slots[split_idx + 1].ensure_signature();
+                estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, sig2)
+                    .unwrap_or(norm_r1)
+            };
+            if dt12 > 0.004 && norm_r2 >= norm_r1 + 0.14 {
+                let slope = f64::from(norm_r2 - norm_r1) / dt12;
+                (f64::from(norm_r1) / slope).min(2.2 * eff_fd)
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        (f64::from(norm_r1), ramp_back)
+    } else {
+        (1.0, 0.0)
+    };
+
+    let compensated = if fade_extra > 0.004 {
+        // Multi-frame fade-in: back-extrapolate past sub-threshold faint first frame(s)
+        let max_shift = 2.5 * eff_fd + (gap - eff_fd).max(0.0);
+        let shift = (fade_extra + 0.35 * eff_fd).min(max_shift);
+        (raw_t1 - shift).max(min_allowed_time)
+    } else {
+        // Hard-cut onset: compensate half-frame burn-in quantization + any skipped-frame ring gap,
+        // clamped strictly after `t0` so the subtitle never leaks onto the preceding empty frame!
+        let skipped_gap = (gap - eff_fd).max(0.0);
+        let shift = 0.5 * eff_fd.min(gap.max(eff_fd)) + (0.35 + 0.30 * r1) * skipped_gap;
+        let floor_t = if has_valid_t0 {
+            (t0 + 0.002).max(min_allowed_time)
+        } else {
+            min_allowed_time
+        };
+        (raw_t1 - shift).max(floor_t)
+    };
+
+    (split_idx, compensated.min(raw_t1).max(0.0))
+}
+
+/// Locates the exact active-subtitle disappearance slot and removes right-endpoint sampling bias
+/// so `entry.end` sits cleanly in `(t_last_present, t_first_absent]`.
+fn locate_compensated_offset(
+    slots: &mut [RoiSlot],
+    count: usize,
+    confirmed_sig: &RoiSignature,
+    last_active_time: f64,
+    bbox: GridBBox,
+    frame_dur: f64,
+    min_allowed_time: f64,
+) -> (usize, f64) {
+    if count == 0 {
+        return (0, min_allowed_time.max(0.0));
+    }
+
+    let split_idx = binary_search_active_change_slot(slots, count, confirmed_sig, bbox);
+    let raw_t1 = slots[split_idx].time;
+    let eff_fd = frame_dur.clamp(0.008, 0.085);
+
+    let has_valid_t0 = split_idx > 0 || (last_active_time.is_finite() && last_active_time < raw_t1);
+    if !has_valid_t0 {
+        return (split_idx, raw_t1.max(min_allowed_time));
+    }
+
+    let t0 = if split_idx > 0 {
+        slots[split_idx - 1].time
+    } else {
+        last_active_time
+    };
+    let gap = (raw_t1 - t0).clamp(0.0, 4.0 * eff_fd);
+    let compensated = (raw_t1 - 0.5 * gap).max(t0 + 0.002).max(min_allowed_time);
+    (split_idx, compensated.min(raw_t1))
+}
+
+/// Retains a small zero-copy sliding tail (`IDLE_OVERLAP_SLOTS - 1` frames) across idle coarse steps
+/// while anchoring `idle_anchor_sig` ~130ms behind the boundary so incipient fade-ins aren't swallowed.
+fn retain_idle_ring_overlap(
+    ring: &mut [RoiSlot],
+    ring_len: &mut usize,
+    idle_anchor_sig: &mut RoiSignature,
+    last_idle_time: &mut f64,
+    curr_sig: RoiSignature,
+    frame_time: f64,
+) {
+    let n = *ring_len;
+    if n > IDLE_OVERLAP_SLOTS {
+        let anchor_idx = n - IDLE_OVERLAP_SLOTS;
+        *idle_anchor_sig = ring[anchor_idx].ensure_signature().clone();
+        *last_idle_time = ring[anchor_idx].time;
+        let keep = IDLE_OVERLAP_SLOTS - 1;
+        let start = anchor_idx + 1;
+        for i in 0..keep {
+            ring.swap(i, start + i);
+        }
+        *ring_len = keep;
+    } else {
+        *idle_anchor_sig = curr_sig;
+        *last_idle_time = frame_time;
+        *ring_len = 0;
+    }
+}
+
+fn stream_nominal_frame_duration(stream: &ffmpeg::Stream<'_>) -> f64 {
+    for r in [stream.avg_frame_rate(), stream.rate()] {
+        let num = f64::from(r.numerator());
+        let den = f64::from(r.denominator());
+        if num > 1.0 && den > 0.0 {
+            let dur = den / num;
+            if (0.005..=0.125).contains(&dur) {
+                return dur;
+            }
+        }
+    }
+    1.0 / 24.0
+}
+
 fn open_capped_video_decoder(
     demuxer: &demux::Demuxer,
     video_stream_index: i32,
-) -> Result<(demux::StreamInfo, codec::decoder::Video, Option<accel::HardwareDecoder>), String> {
+) -> Result<
+    (
+        demux::StreamInfo,
+        codec::decoder::Video,
+        Option<accel::HardwareDecoder>,
+        f64,
+    ),
+    String,
+> {
     let index_opt = (video_stream_index >= 0).then_some(video_stream_index as usize);
     let (stream_info, stream) = match index_opt {
         Some(i) => demuxer.get_stream_from_index(i),
         None => demuxer.get_stream_from_kind(demux::StreamKind::Video),
     }
     .map_err(|e| format!("未找到可用的视频轨道：{e}"))?;
+    let nominal_frame_dur = stream_nominal_frame_duration(&stream);
 
     let codec = decoder::find(stream.parameters().id())
         .ok_or_else(|| format!("不支持的视频编码格式：{:?}", stream.parameters().id()))?;
@@ -599,7 +893,7 @@ fn open_capped_video_decoder(
         hw_accel.is_some()
     );
 
-    Ok((stream_info, video_dec, hw_accel))
+    Ok((stream_info, video_dec, hw_accel, nominal_frame_dur))
 }
 
 /// Combines consolidated cues from 1 or 2 vertical `OcrAnchor` tracks (e.g. bilingual top + bottom lines).
@@ -707,7 +1001,7 @@ fn run_anchor_fast_pipeline(
 ) -> Result<Option<(String, usize)>, String> {
     let mut demuxer =
         demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
-    let (stream_info, mut video_dec, hw_accel) =
+    let (stream_info, mut video_dec, hw_accel, nominal_frame_dur) =
         open_capped_video_decoder(&demuxer, video_stream_index)?;
 
     let frame_w = video_dec.width();
@@ -751,6 +1045,9 @@ fn run_anchor_fast_pipeline(
         ring: Vec<RoiSlot>,
         ring_len: usize,
         idle_anchor_sig: RoiSignature,
+        last_idle_time: f64,
+        last_active_time: f64,
+        prev_seg_end: f64,
         has_anchor: bool,
         active: Option<ActiveLineState>,
     }
@@ -778,6 +1075,9 @@ fn run_anchor_fast_pipeline(
                     .collect(),
                 ring_len: 0,
                 idle_anchor_sig: RoiSignature::default(),
+                last_idle_time: f64::NEG_INFINITY,
+                last_active_time: f64::NEG_INFINITY,
+                prev_seg_end: window.t_start,
                 has_anchor: false,
                 active: None,
             }
@@ -793,6 +1093,8 @@ fn run_anchor_fast_pipeline(
     let mut last_buffered_time = f64::NEG_INFINITY;
     let mut last_coarse_time = f64::NEG_INFINITY;
     let mut last_seen_frame_time = 0.0f64;
+    let mut has_seen_frame = false;
+    let mut live_frame_dur = nominal_frame_dur;
 
     let mut decoded_frame = ffmpeg::frame::Video::empty();
     let mut sw_frame = ffmpeg::frame::Video::empty();
@@ -848,6 +1150,13 @@ fn run_anchor_fast_pipeline(
         if frame_time + 0.000_5 < last_seen_frame_time && last_buffered_time.is_finite() {
             return Ok(true);
         }
+        if has_seen_frame {
+            let dt = frame_time - last_seen_frame_time;
+            if (0.008..=0.090).contains(&dt) {
+                live_frame_dur = 0.85 * live_frame_dur + 0.15 * dt;
+            }
+        }
+        has_seen_frame = true;
         last_seen_frame_time = frame_time;
 
         let is_coarse_due = (frame_time - last_coarse_time) >= coarse_interval;
@@ -910,6 +1219,7 @@ fn run_anchor_fast_pipeline(
                     });
                     batch_seg_ids.push(seg_id);
                     batch_crops.push(crop);
+                    tr.last_active_time = frame_time;
                     tr.active = Some(ActiveLineState {
                         seg_id,
                         start: frame_time,
@@ -919,6 +1229,7 @@ fn run_anchor_fast_pipeline(
                     });
                 } else {
                     tr.idle_anchor_sig = curr_sig;
+                    tr.last_idle_time = frame_time;
                 }
                 tr.ring_len = 0;
                 continue;
@@ -937,12 +1248,15 @@ fn run_anchor_fast_pipeline(
                 if presence.unchanged && !slice_span_exceeded {
                     let act = tr.active.as_ref().unwrap();
                     segments[act.seg_id].end = frame_time;
+                    tr.last_active_time = frame_time;
                     tr.ring_len = 0;
                 } else if presence.unchanged && slice_span_exceeded {
                     // Seamless periodic verification slice (`gap = 0.0s`): prevents any possible long tail
                     // while unifying automatically in `postprocess` if text is still identical!
                     let prev_act = tr.active.take().unwrap();
-                    segments[prev_act.seg_id].end = frame_time.max(prev_act.start + 0.04);
+                    let slice_end = frame_time.max(prev_act.start + 0.04);
+                    segments[prev_act.seg_id].end = slice_end;
+                    tr.prev_seg_end = slice_end;
 
                     if let Some((tx, tw, new_bbox)) = trimmed {
                         let crop = roi_extractor.extract_line_crop_rgb(
@@ -960,6 +1274,7 @@ fn run_anchor_fast_pipeline(
                         });
                         batch_seg_ids.push(seg_id);
                         batch_crops.push(crop);
+                        tr.last_active_time = frame_time;
                         tr.active = Some(ActiveLineState {
                             seg_id,
                             start: frame_time,
@@ -969,23 +1284,43 @@ fn run_anchor_fast_pipeline(
                         });
                     } else {
                         tr.idle_anchor_sig = curr_sig;
+                        tr.last_idle_time = frame_time;
                     }
                     tr.ring_len = 0;
                 } else {
-                    // Subtitle disappeared or changed -> binary search exact millisecond transition frame!
-                    let split_idx = binary_search_active_change_slot(
+                    // Subtitle disappeared or changed -> locate compensated offset, and if a new
+                    // subtitle appeared later in the same window, independently locate its onset!
+                    let prev_act = tr.active.take().unwrap();
+                    let (off_idx, off_time) = locate_compensated_offset(
                         &mut tr.ring,
                         tr.ring_len,
                         &confirmed_clone,
+                        tr.last_active_time,
                         prev_bbox,
+                        live_frame_dur,
+                        prev_act.start + 0.04,
                     );
-                    let transition_time = tr.ring[split_idx].time;
-
-                    let prev_act = tr.active.take().unwrap();
-                    segments[prev_act.seg_id].end =
-                        transition_time.max(prev_act.start + 0.04);
+                    segments[prev_act.seg_id].end = off_time;
+                    tr.prev_seg_end = off_time;
 
                     if let Some((tx, tw, new_bbox)) = trimmed {
+                        let onset_time = if off_idx + 1 < tr.ring_len {
+                            let post_off_idle = tr.ring[off_idx].ensure_signature().clone();
+                            let post_off_idle_t = tr.ring[off_idx].time;
+                            let (_, new_start) = locate_compensated_onset(
+                                &mut tr.ring[off_idx..],
+                                tr.ring_len - off_idx,
+                                &post_off_idle,
+                                post_off_idle_t,
+                                Some(new_bbox),
+                                live_frame_dur,
+                                off_time,
+                            );
+                            new_start
+                        } else {
+                            off_time
+                        };
+
                         let crop = roi_extractor.extract_line_crop_rgb(
                             frame,
                             (rx + tx, ry, tw, rh),
@@ -994,22 +1329,24 @@ fn run_anchor_fast_pipeline(
                         let seg_id = segments.len();
                         segments.push(CandidateSeg {
                             anchor_idx: a_idx,
-                            start: transition_time,
-                            end: frame_time.max(transition_time + 0.04),
+                            start: onset_time,
+                            end: frame_time.max(onset_time + 0.04),
                             text: None,
                             confidence: 0.0,
                         });
                         batch_seg_ids.push(seg_id);
                         batch_crops.push(crop);
+                        tr.last_active_time = frame_time;
                         tr.active = Some(ActiveLineState {
                             seg_id,
-                            start: transition_time,
+                            start: onset_time,
                             confirmed_sig: curr_sig,
                             bbox: new_bbox,
                             slice_started_time: frame_time,
                         });
                     } else {
                         tr.idle_anchor_sig = curr_sig;
+                        tr.last_idle_time = frame_time;
                     }
                     tr.ring_len = 0;
                 }
@@ -1022,16 +1359,26 @@ fn run_anchor_fast_pipeline(
                         || diff.is_significant_change(IDLE_MAD_THRESH, IDLE_XOR_THRESH));
 
                 if !onset {
-                    tr.idle_anchor_sig = curr_sig;
-                    tr.ring_len = 0;
+                    retain_idle_ring_overlap(
+                        &mut tr.ring,
+                        &mut tr.ring_len,
+                        &mut tr.idle_anchor_sig,
+                        &mut tr.last_idle_time,
+                        curr_sig,
+                        frame_time,
+                    );
                 } else {
                     let (tx, tw, new_bbox) = trimmed.unwrap();
-                    let split_idx = binary_search_idle_onset_slot(
+                    let min_start = tr.prev_seg_end.max(window.t_start);
+                    let (_, onset_time) = locate_compensated_onset(
                         &mut tr.ring,
                         tr.ring_len,
                         &tr.idle_anchor_sig,
+                        tr.last_idle_time,
+                        Some(new_bbox),
+                        live_frame_dur,
+                        min_start,
                     );
-                    let onset_time = tr.ring[split_idx].time;
                     let crop = roi_extractor.extract_line_crop_rgb(
                         frame,
                         (rx + tx, ry, tw, rh),
@@ -1047,6 +1394,7 @@ fn run_anchor_fast_pipeline(
                     });
                     batch_seg_ids.push(seg_id);
                     batch_crops.push(crop);
+                    tr.last_active_time = frame_time;
                     tr.active = Some(ActiveLineState {
                         seg_id,
                         start: onset_time,
@@ -1194,7 +1542,7 @@ fn run_manual_roi_pipeline(
 ) -> Result<Option<(String, usize)>, String> {
     let mut demuxer =
         demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
-    let (stream_info, mut video_dec, hw_accel) =
+    let (stream_info, mut video_dec, hw_accel, nominal_frame_dur) =
         open_capped_video_decoder(&demuxer, video_stream_index)?;
 
     let frame_w = video_dec.width();
@@ -1243,10 +1591,15 @@ fn run_manual_roi_pipeline(
     let mut ring_len = 0usize;
 
     let mut idle_anchor_sig = RoiSignature::default();
+    let mut last_idle_time = f64::NEG_INFINITY;
+    let mut last_active_time = f64::NEG_INFINITY;
+    let mut prev_seg_end = window.t_start;
     let mut has_anchor = false;
     let mut last_buffered_time = f64::NEG_INFINITY;
     let mut last_coarse_time = f64::NEG_INFINITY;
     let mut last_seen_frame_time = 0.0f64;
+    let mut has_seen_frame = false;
+    let mut live_frame_dur = nominal_frame_dur;
 
     let mut upscale_scratch = GrayBuffer::with_capacity(roi_bytes * 4);
     let mut ocr_gray_buf =
@@ -1293,6 +1646,13 @@ fn run_manual_roi_pipeline(
         if frame_time + 0.000_5 < last_seen_frame_time && has_anchor {
             return Ok(true);
         }
+        if has_seen_frame {
+            let dt = frame_time - last_seen_frame_time;
+            if (0.008..=0.090).contains(&dt) {
+                live_frame_dur = 0.85 * live_frame_dur + 0.15 * dt;
+            }
+        }
+        has_seen_frame = true;
         last_seen_frame_time = frame_time;
 
         let is_coarse_due = !has_anchor || (frame_time - last_coarse_time) >= coarse_interval;
@@ -1369,19 +1729,22 @@ fn run_manual_roi_pipeline(
                         bbox,
                         last_verified_time: frame_time,
                     });
+                    last_active_time = frame_time;
                 } else {
                     idle_anchor_sig = curr_sig;
+                    last_idle_time = frame_time;
                 }
             } else {
                 idle_anchor_sig = curr_sig;
+                last_idle_time = frame_time;
             }
             ring_len = 0;
         } else if active_seg.is_some() {
-            let (presence, heartbeat_due, confirmed_clone, bbox) = {
+            let (presence, heartbeat_due, confirmed_clone, bbox, seg_start) = {
                 let seg = active_seg.as_ref().unwrap();
                 let pres = check_active_subtitle_presence(&seg.confirmed_sig, seg.bbox, &curr_sig);
                 let hb = (frame_time - seg.last_verified_time) >= MAX_UNVERIFIED_SPAN_SEC;
-                (pres, hb, seg.confirmed_sig.clone(), seg.bbox)
+                (pres, hb, seg.confirmed_sig.clone(), seg.bbox, seg.start)
             };
 
             if presence.unchanged && !heartbeat_due {
@@ -1392,18 +1755,27 @@ fn run_manual_roi_pipeline(
                     seg.confidence,
                     seg.end - seg.start,
                 );
+                last_active_time = frame_time;
                 ring_len = 0;
             } else {
-                let split_idx =
-                    binary_search_active_change_slot(&mut ring, ring_len, &confirmed_clone, bbox);
-                let transition_time = ring[split_idx].time;
+                let (split_idx, transition_time) = locate_compensated_offset(
+                    &mut ring,
+                    ring_len,
+                    &confirmed_clone,
+                    last_active_time,
+                    bbox,
+                    live_frame_dur,
+                    seg_start + 0.04,
+                );
 
                 if !curr_has_text {
                     if let Some(mut finished) = active_seg.take() {
                         finished.end = transition_time.max(finished.start + 0.04);
+                        prev_seg_end = finished.end;
                         commit_seg(finished, &mut raw_cues);
                     }
                     idle_anchor_sig = curr_sig;
+                    last_idle_time = frame_time;
                 } else {
                     roi_extractor.extract_rgb_for_ocr(
                         frame,
@@ -1442,12 +1814,6 @@ fn run_manual_roi_pipeline(
                         ocr_res.confidence,
                         MIN_HARDSUB_CONF,
                     ) {
-                        let new_dur = (frame_time - transition_time).max(0.08);
-                        let new_score = postprocess::candidate_quality_score(
-                            &ocr_res.text,
-                            ocr_res.confidence,
-                            new_dur,
-                        );
                         let new_bbox = lines_to_grid_bbox(
                             &ocr_res.lines,
                             ocr_dims,
@@ -1460,7 +1826,7 @@ fn run_manual_roi_pipeline(
                                 &seg.text,
                                 (transition_time - seg.start).max(0.08),
                                 &ocr_res.text,
-                                new_dur,
+                                (frame_time - transition_time).max(0.08),
                                 0.0,
                                 similarity_threshold,
                             )
@@ -1472,6 +1838,11 @@ fn run_manual_roi_pipeline(
                             seg.last_verified_time = frame_time;
                             seg.confirmed_sig = curr_sig;
                             seg.bbox = new_bbox;
+                            let new_score = postprocess::candidate_quality_score(
+                                &ocr_res.text,
+                                ocr_res.confidence,
+                                (frame_time - transition_time).max(0.08),
+                            );
                             if new_score > seg.best_score {
                                 seg.text = ocr_res.text;
                                 seg.confidence = ocr_res.confidence;
@@ -1482,14 +1853,40 @@ fn run_manual_roi_pipeline(
                                 seg.confidence,
                                 seg.end - seg.start,
                             );
+                            last_active_time = frame_time;
                         } else {
+                            let mut min_next = transition_time;
                             if let Some(mut finished) = active_seg.take() {
                                 finished.end = transition_time.max(finished.start + 0.04);
+                                prev_seg_end = finished.end;
+                                min_next = finished.end;
                                 commit_seg(finished, &mut raw_cues);
                             }
+                            let next_start = if split_idx + 1 < ring_len {
+                                let post_idle = ring[split_idx].ensure_signature().clone();
+                                let post_idle_t = ring[split_idx].time;
+                                let (_, st) = locate_compensated_onset(
+                                    &mut ring[split_idx..],
+                                    ring_len - split_idx,
+                                    &post_idle,
+                                    post_idle_t,
+                                    Some(new_bbox),
+                                    live_frame_dur,
+                                    min_next,
+                                );
+                                st
+                            } else {
+                                min_next
+                            };
+                            let new_dur = (frame_time - next_start).max(0.08);
+                            let new_score = postprocess::candidate_quality_score(
+                                &ocr_res.text,
+                                ocr_res.confidence,
+                                new_dur,
+                            );
                             active_seg = Some(ManualActiveSeg {
-                                start: transition_time,
-                                end: frame_time.max(transition_time + 0.04),
+                                start: next_start,
+                                end: frame_time.max(next_start + 0.04),
                                 text: ocr_res.text,
                                 confidence: ocr_res.confidence,
                                 best_score: new_score,
@@ -1498,13 +1895,16 @@ fn run_manual_roi_pipeline(
                                 bbox: new_bbox,
                                 last_verified_time: frame_time,
                             });
+                            last_active_time = frame_time;
                         }
                     } else {
                         if let Some(mut finished) = active_seg.take() {
                             finished.end = transition_time.max(finished.start + 0.04);
+                            prev_seg_end = finished.end;
                             commit_seg(finished, &mut raw_cues);
                         }
                         idle_anchor_sig = curr_sig;
+                        last_idle_time = frame_time;
                     }
                 }
                 ring_len = 0;
@@ -1515,12 +1915,15 @@ fn run_manual_roi_pipeline(
             if !(curr_has_text
                 && (emerged >= 10 || diff.is_significant_change(IDLE_MAD_THRESH, IDLE_XOR_THRESH)))
             {
-                idle_anchor_sig = curr_sig;
-                ring_len = 0;
+                retain_idle_ring_overlap(
+                    &mut ring,
+                    &mut ring_len,
+                    &mut idle_anchor_sig,
+                    &mut last_idle_time,
+                    curr_sig,
+                    frame_time,
+                );
             } else {
-                let split_idx =
-                    binary_search_idle_onset_slot(&mut ring, ring_len, &idle_anchor_sig);
-                let onset_time = ring[split_idx].time;
                 roi_extractor.extract_rgb_for_ocr(frame, px_roi, high_contrast, &mut ocr_rgb_buf)?;
                 let ocr_dims = (ocr_rgb_buf.width(), ocr_rgb_buf.height());
                 let ocr_res = ocr_session.recognize_rgb(&ocr_rgb_buf, cancel_flag)?;
@@ -1529,17 +1932,27 @@ fn run_manual_roi_pipeline(
                     ocr_res.confidence,
                     MIN_HARDSUB_CONF,
                 ) {
-                    let dur = (frame_time - onset_time).max(0.08);
-                    let score = postprocess::candidate_quality_score(
-                        &ocr_res.text,
-                        ocr_res.confidence,
-                        dur,
-                    );
                     let bbox = lines_to_grid_bbox(
                         &ocr_res.lines,
                         ocr_dims,
                         curr_sig.grid_w,
                         curr_sig.grid_h,
+                    );
+                    let min_start = prev_seg_end.max(window.t_start);
+                    let (_, onset_time) = locate_compensated_onset(
+                        &mut ring,
+                        ring_len,
+                        &idle_anchor_sig,
+                        last_idle_time,
+                        Some(bbox),
+                        live_frame_dur,
+                        min_start,
+                    );
+                    let dur = (frame_time - onset_time).max(0.08);
+                    let score = postprocess::candidate_quality_score(
+                        &ocr_res.text,
+                        ocr_res.confidence,
+                        dur,
                     );
                     active_seg = Some(ManualActiveSeg {
                         start: onset_time,
@@ -1552,10 +1965,18 @@ fn run_manual_roi_pipeline(
                         bbox,
                         last_verified_time: frame_time,
                     });
+                    last_active_time = frame_time;
+                    ring_len = 0;
                 } else {
-                    idle_anchor_sig = curr_sig;
+                    retain_idle_ring_overlap(
+                        &mut ring,
+                        &mut ring_len,
+                        &mut idle_anchor_sig,
+                        &mut last_idle_time,
+                        curr_sig,
+                        frame_time,
+                    );
                 }
-                ring_len = 0;
             }
         }
 
@@ -1768,13 +2189,6 @@ mod tests {
         let mut idle_anchor = RoiSignature::default();
         compute_signature(&make_textured_slot(0.960, false).gray, &mut idle_anchor);
 
-        let onset_idx = binary_search_idle_onset_slot(&mut onset_slots, 10, &idle_anchor);
-        assert_eq!(onset_idx, 6);
-        assert!((onset_slots[onset_idx].time - 1.240).abs() < 1e-6);
-
-        let mut offset_slots: Vec<RoiSlot> = (0..10)
-            .map(|i| make_textured_slot(2.0 + f64::from(i) * 0.040, i < 4))
-            .collect();
         let mut confirmed_sig = RoiSignature::default();
         compute_signature(&make_textured_slot(1.960, true).gray, &mut confirmed_sig);
         let bbox = lines_to_grid_bbox(
@@ -1791,10 +2205,124 @@ mod tests {
             confirmed_sig.grid_h,
         );
 
+        let onset_idx =
+            binary_search_idle_onset_slot(&mut onset_slots, 10, &idle_anchor, Some(bbox));
+        assert_eq!(onset_idx, 6);
+        assert!((onset_slots[onset_idx].time - 1.240).abs() < 1e-6);
+
+        let mut offset_slots: Vec<RoiSlot> = (0..10)
+            .map(|i| make_textured_slot(2.0 + f64::from(i) * 0.040, i < 4))
+            .collect();
         let offset_idx =
             binary_search_active_change_slot(&mut offset_slots, 10, &confirmed_sig, bbox);
         assert_eq!(offset_idx, 4);
         assert!((offset_slots[offset_idx].time - 2.160).abs() < 1e-6);
+    }
+
+    #[test]
+    fn onset_delay_compensation_eliminates_sampling_and_fade_lag_without_leaking_to_empty_frame() {
+        fn make_moving_bg_fade_slot(time: f64, phase: usize, alpha: f32) -> RoiSlot {
+            let mut gray = GrayBuffer::default();
+            gray.resize_fill(320, 96, 55);
+            // Rapidly moving high-contrast clutter on left & right sides (outside center subtitle bbox)
+            for y in 10..86 {
+                for x in (8..96).chain(224..312) {
+                    let moving = ((x + phase * 7) / 5 + (y + phase * 3) / 5) % 2 == 0;
+                    gray.data[y * 320 + x] = if moving { 230 } else { 20 };
+                }
+            }
+            if alpha > 0.01 {
+                let a = alpha.clamp(0.0, 1.0);
+                for y in 36..62 {
+                    for x in 132..188 {
+                        let gx = (x - 132) % 18;
+                        if (2..15).contains(&gx) {
+                            let outline = y <= 37 || y >= 60 || gx <= 3 || gx >= 13;
+                            let target = if outline { 12.0 } else { 245.0 };
+                            let blended = 55.0 * (1.0 - a) + target * a;
+                            gray.data[y * 320 + x] = blended.round() as u8;
+                        }
+                    }
+                }
+            }
+            RoiSlot {
+                time,
+                gray,
+                sig: RoiSignature::default(),
+                has_sig: false,
+            }
+        }
+
+        let mut full_sig = RoiSignature::default();
+        compute_signature(&make_moving_bg_fade_slot(0.0, 0, 1.0).gray, &mut full_sig);
+        let bbox = lines_to_grid_bbox(
+            &[OcrLineMetric {
+                text: "我知道".to_string(),
+                x: 132.0 + 16.0,
+                y: 36.0 + 16.0,
+                width: 56.0,
+                height: 26.0,
+                word_count: 1,
+            }],
+            (352, 128),
+            full_sig.grid_w,
+            full_sig.grid_h,
+        );
+
+        let mut idle_anchor = RoiSignature::default();
+        compute_signature(&make_moving_bg_fade_slot(0.920, 0, 0.0).gray, &mut idle_anchor);
+
+        // 1. Hard-cut subtitle with 80ms skipped-frame ring interval on a 25fps (40ms) video:
+        //    Absent at t=1.160 (slot 2), skipped frame at t=1.200, first buffered at t=1.240 (slot 3).
+        let mut hard_slots: Vec<RoiSlot> = (0..6)
+            .map(|i| {
+                let t = 1.000 + (i as f64) * 0.080;
+                let alpha = if i >= 3 { 1.0 } else { 0.0 };
+                make_moving_bg_fade_slot(t, i + 1, alpha)
+            })
+            .collect();
+        let hard_len = hard_slots.len();
+        let (idx_hard, comp_hard) = locate_compensated_onset(
+            &mut hard_slots,
+            hard_len,
+            &idle_anchor,
+            0.920,
+            Some(bbox),
+            0.040,
+            0.0,
+        );
+        assert_eq!(idx_hard, 3, "moving background must not push onset past slot 3");
+        // Compensated start must pull back from raw 1.240s into (1.160s, 1.205s] without leaking <= 1.160s!
+        assert!(
+            comp_hard > 1.160 && comp_hard <= 1.205,
+            "expected unbiased hard-cut start in (1.160, 1.205], got {comp_hard:.4}"
+        );
+
+        // 2. Multi-frame fade-in subtitle on 25fps (40ms):
+        //    True 0% fade start at 1.080s; 1.120s has faint 10% (sub-threshold),
+        //    1.160s reaches 40% (first detected!), 1.200s reaches 78%, 1.240s reaches 100%.
+        let alphas = [0.0f32, 0.0, 0.0, 0.10, 0.40, 0.78, 1.0, 1.0];
+        let mut fade_slots: Vec<RoiSlot> = alphas
+            .iter()
+            .enumerate()
+            .map(|(i, &a)| make_moving_bg_fade_slot(1.000 + (i as f64) * 0.040, i + 1, a))
+            .collect();
+        let fade_len = fade_slots.len();
+        let (_, comp_fade) = locate_compensated_onset(
+            &mut fade_slots,
+            fade_len,
+            &idle_anchor,
+            0.960,
+            Some(bbox),
+            0.040,
+            0.0,
+        );
+        // Raw threshold hit was >= 1.160s (+80ms late relative to 1.080s fade start);
+        // slope back-extrapolation must pull start back near 1.080s..1.125s!
+        assert!(
+            comp_fade >= 1.060 && comp_fade <= 1.135,
+            "expected fade-in ramp compensation near true 1.080s start, got {comp_fade:.4}"
+        );
     }
 
     #[test]

@@ -1,12 +1,12 @@
 # Pull Request 说明（`ocr-included`）
 
-> 可在 GitHub / GitHub Desktop 创建 Pull Request 时直接复制下方内容作为 PR 正文；详细技术架构与实现细节已随分支附于 [`doc/OCR_FEATURE_GUIDE.md`](./OCR_FEATURE_GUIDE.md) 与 [`doc/HARDWARE_DECODER_IMPROVEMENTS.md`](./HARDWARE_DECODER_IMPROVEMENTS.md)。
+> 可在 GitHub / GitHub Desktop 创建 Pull Request 时直接复制下方内容作为 PR 正文；详细技术架构与实现细节已随分支附于 [`doc/OCR_FEATURE_GUIDE.md`](doc/OCR_FEATURE_GUIDE.md) 与 [`doc/HARDWARE_DECODER_IMPROVEMENTS.md`](doc/HARDWARE_DECODER_IMPROVEMENTS.md)。
 
 ---
 
 ## 建议 PR 标题
 
-`feat(ocr, media): add burned-in & VobSub subtitle OCR pipelines and harden HardwareDecoder`
+`feat(ocr): add hard-subtitle and VobSub OCR with timing compensation`
 
 ---
 
@@ -20,7 +20,7 @@
 
 ## 一、新增核心功能：硬字幕与 VobSub 位图字幕 OCR 转换
 
-详细架构文档见：[**`doc/OCR_FEATURE_GUIDE.md`**](./OCR_FEATURE_GUIDE.md)
+详细架构文档见：[**`doc/OCR_FEATURE_GUIDE.md`**](doc/OCR_FEATURE_GUIDE.md)
 
 ### 1. UI 入口与交互（Carbon 风格对齐）
 - **工具栏与菜单入口**：在顶部工具栏 **「提取内嵌软字幕」** 紧邻右侧新增 **「字幕 OCR 识别转换」** 按钮（原生系统弹出菜单，支持点击外部或 `Esc` 关闭），自动区分 **「识别硬字幕 (OCR)」** 与 **「提取并识别 VobSub 字幕」**（无位图字幕轨时自动禁用并提示）。
@@ -36,7 +36,7 @@
   - 在 GPU→CPU 帧回传前按 `AVFrame::pts()` 节流，60fps 视频直接省去约 75% 冗余显存回传；直接对子矩形执行 `YUV420P / NV12 / GRAY8 -> RGB` 转换，杜绝全帧 1080p `swscale` 开销。
   - 锚点行横向紧致裁剪（无字幕帧 `0.02 ms` 跳过），按 **8 帧一批 + 64px 静态宽度分桶** 送入识别网络（Apple Silicon `CoreML` / Windows `DirectML` / 多线程 CPU）。
   - **多重抗背景网格/横杠误检**：结合上下边距贯通纹理拦截、短文本/中置信候选 ~1.5ms 按需 DBNet 2D 二次验真，以及纯横杠/几何网格假字过滤（如篮筐编条误识出的 `"一"`、`"一一"`、`"ー"`、`"十"`、`"川"` 等），大幅降低无字幕画面的误触发。
-  - **冻结参考帧局部 `GridBBox` 追踪 + 毫秒级二分回溯 + 1.25s 周期切片**：精准锁定每条字幕出现与消失的毫秒级边界，彻底避免复杂静止背景或淡出导致的字幕拖尾拉长。
+  - **零额外 OCR 开销的时间轴延迟补偿与精准边界追踪**：结合 48 槽高频惰性过渡环、局部 `GridBBox` 逆向起始二分、子区间采样/压制量化无偏半帧补偿以及 `\fad` 淡入斜率反向外推，在不增加任何 OCR 推理耗时的前提下消除起始时间滞后，并配合冻结锚点追踪 + `1.25s` 周期切片杜绝结尾拖尾。
 
 ### 3. VobSub / PGS 位图字幕直提管线（`src-tauri/src/ocr/vobsub.rs`）
 - **严禁解码视频流**：直接解复用 `dvd_subtitle`（`S_VOBSUB`）、`hdmv_pgs_subtitle`、`dvb_subtitle`、`xsub` 位图数据包与精确时间戳。
@@ -47,7 +47,7 @@
 
 ## 二、`HardwareDecoder`（硬件解码模块）专项审计与修复
 
-详细审计与技术说明文档见：[**`doc/HARDWARE_DECODER_IMPROVEMENTS.md`**](./HARDWARE_DECODER_IMPROVEMENTS.md)
+详细审计与技术说明文档见：[**`doc/HARDWARE_DECODER_IMPROVEMENTS.md`**](doc/HARDWARE_DECODER_IMPROVEMENTS.md)
 
 针对 `src-tauri/src/media/accel.rs` 与 `src-tauri/src/media/video.rs` 结合 FFmpeg 7.1 源码排查并修复了 5 项跨平台问题（macOS `VideoToolbox` 与 Windows `D3D11VA` 均适用）：
 
@@ -71,8 +71,6 @@
 
 ## 四、测试与验证清单
 
-- [x] `cargo test`：**60 / 60** 项后端单元测试全部通过（含新增的 `accel` 硬解回退/元数据测试、双行锚点拆分聚类测试、起止时间范围测试、网格/横杠误检过滤测试、两阶段去重合并测试与 `ts-rs` 绑定校验）
-- [x] `pnpm build`（Vite 前端生产构建）：零错误通过
-- [x] `pnpm exec vitest run`：前端 OCR 工具与 SRT 导入测试全部通过
-- [x] `pnpm exec eslint`：所有新增与修改的前端代码零报错、零警告
-- [x] 原有「提取内嵌软字幕」及字幕编辑/时间轴交互回归验证正常
+- [x] Windows x64 Release 测试 61 项全部通过，覆盖硬切字幕边界、移动背景下的渐入补偿和 VobSub 编码识别。
+- [x] 使用 Tauri 完成 Windows x64 正式版构建，包含 Vite 前端生产构建。
+- [ ] 使用实际视频验证 OCR 时间轴，并检查 macOS 和 Linux 构建。
