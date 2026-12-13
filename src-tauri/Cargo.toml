@@ -15,6 +15,7 @@ tauri-build = { version = "=2.6.3", features = [] }
 cc = "1.5"
 
 [dependencies]
+sha2 = "0.10"
 tauri = { version = "=2.11.1", features = ["devtools", "protocol-asset"] }
 tauri-runtime = "=2.11.3"
 tauri-runtime-wry = "=2.11.4"

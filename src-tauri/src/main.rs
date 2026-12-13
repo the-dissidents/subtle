@@ -14,6 +14,7 @@ mod history;
 mod diff;
 mod subz;
 mod ocr;
+mod speech;
 
 use std::panic;
 use std::sync::{Arc, Mutex};
@@ -137,6 +138,9 @@ fn main() {
             ocr::ocr_grab_preview_frame,
             ocr::ocr_start_task,
             ocr::ocr_cancel_task,
+            speech::speech_plan,
+            speech::speech_run,
+            speech::speech_cancel,
             open_devtools,
             make_panic,
             take_pending_files,

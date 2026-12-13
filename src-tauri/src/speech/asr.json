@@ -1,0 +1,8 @@
+[
+{"path":"punkt_tab.zip","url":"https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/tokenizers/punkt_tab.zip","size":4319076,"sha":"e57f64187974277726a3417ca6f181ec5403676c717672eef6a748a7b20e0106"},
+{"path": "asr/config.json", "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/config.json", "size": 2394, "sha": "75336feae814999bae6ccccdecf177639ffc6f9d"},
+{"path": "asr/model.bin", "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/model.bin", "size": 3087284237, "sha": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"},
+{"path": "asr/preprocessor_config.json", "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/preprocessor_config.json", "size": 340, "sha": "931c77a740890c46365c7ae0c9d350ba3cca908f"},
+{"path": "asr/tokenizer.json", "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/tokenizer.json", "size": 2480617, "sha": "3a5e2ba63acdcac9a19ba56cf9bd27f185bfff61"},
+{"path": "asr/vocabulary.json", "url": "https://huggingface.co/Systran/faster-whisper-large-v3/resolve/edaa852ec7e145841d8ffdb056a99866b5f0a478/vocabulary.json", "size": 1068114, "sha": "0adcd01e7c237205d593b707e66dd5d7bc785d2d"}
+]

@@ -28,7 +28,7 @@ import Timeline from '$lib/component/timeline/Timeline.svelte';
 import Preview from '$lib/component/preview/Preview.svelte';
 
 import { Resizer, TabPage, TabView, Tooltip, Banner } from '@the_dissidents/svelte-ui';
-import { BugIcon, CircleXIcon, ClosedCaptionIcon, CommandIcon, DownloadIcon, FileHeadphoneIcon, FilePlusCornerIcon, FilmIcon, FolderOpenIcon, Redo2Icon, SaveIcon, SavePlusIcon, ScanTextIcon, SettingsIcon, SnailIcon, TriangleAlertIcon, Undo2Icon, UploadIcon } from '@lucide/svelte';
+import { BugIcon, CircleXIcon, ClosedCaptionIcon, CommandIcon, DownloadIcon, FileHeadphoneIcon, FilePlusCornerIcon, FilmIcon, FolderOpenIcon, Redo2Icon, SaveIcon, SavePlusIcon, MicIcon, ScanTextIcon, SettingsIcon, SnailIcon, TriangleAlertIcon, Undo2Icon, UploadIcon } from '@lucide/svelte';
 
 import PropertiesToolbox from '$lib/toolbox/PropertiesToolbox.svelte';
 import SearchToolbox from '$lib/toolbox/SearchToolbox.svelte';
@@ -369,6 +369,14 @@ observer.observe({ type: 'paint', buffered: true });
           <button onclick={() => PlaybackCommands.ocrSubtitles.menu()}
               disabled={$loadState !== 'loaded'}>
             <ScanTextIcon />
+          </button>
+        </Tooltip>
+      </li>
+      <li>
+        <Tooltip text={$_('speech.title')} position="bottom">
+          <button onclick={() => PlaybackCommands.transcribe.call()}
+              aria-label={$_('speech.title')} disabled={$loadState !== 'loaded'}>
+            <MicIcon />
           </button>
         </Tooltip>
       </li>

@@ -206,7 +206,40 @@ export const Playback = {
     }
 }
 
+// Both recognition dialogs follow the same merge, selection and undo path.
+async function importGenerated(subs: Subtitles | null, speech = false) {
+    if (!subs || subs.entries.length == 0) return;
+
+    let entries;
+    if (Source.subs.entries.length == 0 && Source.subs.styles.length <= 1) {
+        entries = SubtitleUtil.merge(Source.subs, subs, {
+            style: { type: 'override', overrideStyle: Source.subs.styles[0] },
+            selection: 'usedOnly',
+            position: { type: 'overwrite' },
+        });
+    } else {
+        const options = await openDialog(
+            Dialog.importOptions, subs.migrated != 'text', subs);
+        if (!options) return;
+        entries = SubtitleUtil.merge(Source.subs, subs, options);
+    }
+
+    if (entries.length > 0) await Selection.set(entries);
+    await Source.markChanged(ChangeType.General, $_(speech ? 'speech.title' : 'c.import-ocr-subtitles'));
+    Frontend.setStatus($_(speech ? 'speech.imported' : 'msg.imported-ocr-subtitles', { values: { n: entries.length } }));
+}
+
 export const PlaybackCommands = {
+    transcribe: new UICommand(() => $_('category.media'), [], {
+        name: () => $_('speech.title'),
+        isApplicable: () => Playback.loaded,
+        async call() {
+            const player = Playback.player;
+            if (!player) return;
+            const track = player.streams.some(s => s.type === 'audio') ? player.currentAudioStream : undefined;
+            await importGenerated(await openDialog(Dialog.speech, track), true);
+        }
+    }),
     selectAudioStream: new UICommand(() => $_('category.media'),
         [ ],
     {
@@ -275,28 +308,6 @@ export const PlaybackCommands = {
             const hasVideo = streams.some((x) => x.type == 'video');
             const vobSubTracks = getBitmapSubtitleStreams(streams);
 
-            const importOcrResult = async (subs: Subtitles | null) => {
-                if (!subs || subs.entries.length == 0) return;
-
-                let entries;
-                if (Source.subs.entries.length == 0 && Source.subs.styles.length <= 1) {
-                    entries = SubtitleUtil.merge(Source.subs, subs, {
-                        style: { type: 'override', overrideStyle: Source.subs.styles[0] },
-                        selection: 'usedOnly',
-                        position: { type: 'overwrite' },
-                    });
-                } else {
-                    const options = await openDialog(
-                        Dialog.importOptions, subs.migrated != 'text', subs);
-                    if (!options) return;
-                    entries = SubtitleUtil.merge(Source.subs, subs, options);
-                }
-
-                if (entries.length > 0) await Selection.set(entries);
-                await Source.markChanged(ChangeType.General, $_('c.import-ocr-subtitles'));
-                Frontend.setStatus($_('msg.imported-ocr-subtitles', { values: { n: entries.length } }));
-            };
-
             return [
                 {
                     name: () => $_('action.ocr-hard-subtitles'),
@@ -304,7 +315,7 @@ export const PlaybackCommands = {
                     isApplicable: () => hasVideo,
                     async call() {
                         const subs = await openDialog(Dialog.ocr, 'hardSub');
-                        await importOcrResult(subs);
+                        await importGenerated(subs);
                     }
                 },
                 ...(vobSubTracks.length > 0
@@ -315,7 +326,7 @@ export const PlaybackCommands = {
                         isDialog: true,
                         async call() {
                             const subs = await openDialog(Dialog.ocr, 'vobSub', track.index);
-                            await importOcrResult(subs);
+                            await importGenerated(subs);
                         }
                     }))
                     : [{

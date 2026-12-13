@@ -1,0 +1,7 @@
+[
+{"path": "fr/config.json", "url": "https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-french/resolve/7c79e105a6525d38e1e69f640b974b4a679723cc/config.json", "size": 1531, "sha": "700fb4cdb1224a1531f2396d6a1dee7b6cf45317"},
+{"path": "fr/preprocessor_config.json", "url": "https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-french/resolve/7c79e105a6525d38e1e69f640b974b4a679723cc/preprocessor_config.json", "size": 262, "sha": "bb3285bc209d674e3f88646bdfd327bfe43b60da"},
+{"path": "fr/pytorch_model.bin", "url": "https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-french/resolve/7c79e105a6525d38e1e69f640b974b4a679723cc/pytorch_model.bin", "size": 1262175703, "sha": "2fc4760bab7bf7d0d6c06e9b7f829a27a3e66eefee3733f53c88dbedf6607f2e"},
+{"path": "fr/special_tokens_map.json", "url": "https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-french/resolve/7c79e105a6525d38e1e69f640b974b4a679723cc/special_tokens_map.json", "size": 85, "sha": "25bc39604f72700b3b8e10bd69bb2f227157edd1"},
+{"path": "fr/vocab.json", "url": "https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-french/resolve/7c79e105a6525d38e1e69f640b974b4a679723cc/vocab.json", "size": 560, "sha": "c3e3c13a22f44e9b958969a1c4966be030910494"}
+]
