@@ -38,7 +38,7 @@ jobs:
       - name: Verify and archive Apple Silicon app
         run: |
           app=src-tauri/target/release/bundle/macos/subtle.app
-          lipo -verify_arch arm64 "$app/Contents/MacOS/subtle"
+          lipo "$app/Contents/MacOS/subtle" -verify_arch arm64
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" subtle-mac-arm64.zip
