@@ -96,11 +96,10 @@ impl Demuxer {
             let language_code = metadata.get("language")
                 .unwrap_or("--")
                 .to_owned();
-            let codec_id =
-                codec::Context::from_parameters(stream.parameters())
-                .ok()
-                .and_then(|x|
-                    x.codec().map(|c| c.id().name().to_owned()));
+            let codec_id = match stream.parameters().id() {
+                codec::Id::None => None,
+                id => Some(id.name().to_owned()),
+            };
             streams.push(StreamDescription {
                 r#type: match stream.parameters().medium() {
                     StreamKind::Video => SerializableStreamKind::Video,

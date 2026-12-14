@@ -47,4 +47,10 @@ export const Dialog = {
     get wordCount() {
         return (async () => (await import('./WordCountDialog.svelte')).default)();
     },
+    get speech() {
+        return (async () => (await import('./SpeechDialog.svelte')).default)();
+    },
+    get ocr() {
+        return (async () => (await import('./OcrDialog.svelte')).default)();
+    },
 }

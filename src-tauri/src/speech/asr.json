@@ -1,0 +1,32 @@
+[
+  {
+    "path": "asr/config.json",
+    "size": 2263,
+    "url": "https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/config.json",
+    "sha": "0351d1d6870005e865747b781b5d7c23ea0459cd"
+  },
+  {
+    "path": "asr/model.bin",
+    "size": 1617884929,
+    "url": "https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/model.bin",
+    "sha": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+  },
+  {
+    "path": "asr/preprocessor_config.json",
+    "size": 340,
+    "url": "https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/preprocessor_config.json",
+    "sha": "931c77a740890c46365c7ae0c9d350ba3cca908f"
+  },
+  {
+    "path": "asr/tokenizer.json",
+    "size": 2710337,
+    "url": "https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/tokenizer.json",
+    "sha": "17456db595adc78a973f97d69d8cb50bc87c0b1c"
+  },
+  {
+    "path": "asr/vocabulary.json",
+    "size": 1068114,
+    "url": "https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/vocabulary.json",
+    "sha": "0adcd01e7c237205d593b707e66dd5d7bc785d2d"
+  }
+]
