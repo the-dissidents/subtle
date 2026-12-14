@@ -111,6 +111,20 @@ def make_srt(segments, job):
     return "\n\n".join(result)
 
 
+def subtitle_words(words, language):
+    # Turbo may split contractions into adjacent tokens such as " l" and
+    # "'hôtel". Keep those together before applying line length limits.
+    result = []
+    for word in words:
+        if (result and language in ("fr", "en") and word.word
+                and not word.word[0].isspace()):
+            result[-1]["word"] += word.word
+            result[-1]["end"] = word.end
+        else:
+            result.append(dict(word=word.word, start=word.start, end=word.end))
+    return result
+
+
 def transcribe(job):
     # Keep library output away from the JSON event stream.
     global emit
@@ -142,6 +156,6 @@ def transcribe(job):
         for segment in segments:
             emit("recognize", done=segment.end, total=job["end"] - job["start"])
             yield dict(start=segment.start, end=segment.end, text=segment.text,
-                       words=[vars(word) for word in segment.words or []])
+                       words=subtitle_words(segment.words or [], job["language"]))
 
     emit("complete", srt=make_srt(timed_segments(), job))
