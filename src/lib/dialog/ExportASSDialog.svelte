@@ -20,7 +20,6 @@ import { CircleAlertIcon, CircleCheckIcon, CircleQuestionMarkIcon, CircleXIcon, 
 import { onMount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { _ } from 'svelte-i18n';
-  import { RichText } from '../core/RichText';
 
 interface Props {
   args: [],
@@ -33,17 +32,18 @@ let inner: DialogBase;
 onMount(async () => {
   let subs = Source.subs;
   let map = new Map<string, number>();
-  for (const entry of subs.entries)
+  for (const entry of subs.entries) {
     for (const [style, _] of entry.texts)
       map.set(style.name, (map.get(style.name) ?? 0) + 1);
+  }
   styles = subs.styles.map(
     (x) => ({style: x, count: map.get(x.name) ?? 0, use: !x.hidden}));
 
   fonts.clear();
   for (const s of styles) if (s.style.font) {
-    if (fonts.has(s.style.font)) {
+    if (fonts.has(s.style.font))
       fonts.get(s.style.font)!.styles.add(s.style.name);
-    } else {
+    else {
       const obj = $state({
         used: true,
         face: (await Fonts.getFamily(s.style.font))?.[0] ?? undefined,
@@ -113,7 +113,7 @@ function update() {
     s.used = false;
 
   for (const s of styles)
-    if (s.use && s.style.font) {
+    if (s.use && s.count > 0 && s.style.font) {
       const setting = fonts.get(s.style.font)!;
       setting.used = true;
     }
@@ -127,9 +127,9 @@ async function handleSubsetButton(setting: FontSetting) {
       setting.subset = { type: 'working' };
       let text = '';
       for (const entry of Source.subs.entries)
-        for (const channel of entry.texts)
-          if (setting.styles.has(channel[0].name))
-            text += RichText.toString(channel[1]);
+        for (const [style, rt] of entry.texts)
+          if (setting.styles.has(style.name))
+            text += typeof rt === 'string' ? rt : rt.map((x) => typeof x === 'string' ? x : x.content).join('');
 
       try {
         const result = await MAPI.subsetEncode(setting.face.url, setting.face.index, text);
@@ -223,8 +223,8 @@ async function handleSubsetButton(setting: FontSetting) {
 
         {#if [...fonts].find((x) => x[1].used)}
         {#each [...fonts].filter((x) => x[1].used) as [name, setting]}
-        {const w = Fonts.windowsAvailability(name)}
-        {const m = Fonts.macosAvailability(name)}
+        {@const w = Fonts.windowsAvailability(name)}
+        {@const m = Fonts.macosAvailability(name)}
         <li>
           <div class='fontname'>
             <span class='flexgrow'>{name}</span>
@@ -248,7 +248,7 @@ async function handleSubsetButton(setting: FontSetting) {
           </div>
           <ul>
             {#if setting.subset.type == 'ok'}
-            {const result = setting.subset.result}
+            {@const result = setting.subset.result}
               <li class="ok">
                 <CircleCheckIcon />
                 {$_('exportassdialog.embedded')}

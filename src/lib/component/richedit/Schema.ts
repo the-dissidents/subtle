@@ -33,7 +33,7 @@ function toAttr(m: Mark): RichTextAttr {
             return {
                 type: 'size',
                 value: m.attrs.value
-            }
+            };
         default:
             Debug.never(name);
     }

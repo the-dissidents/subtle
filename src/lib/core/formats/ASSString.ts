@@ -9,6 +9,7 @@ function formatASSNumber(n: number): string {
     const rounded = Math.round(n * 1000) / 1000;
     return Object.is(rounded, -0) ? '0' : String(rounded);
 }
+
 export type ASSStringWarnings = {
     ignoredTags: Map<string, number>,
     ignoredDrawing: number,
@@ -28,11 +29,13 @@ class ASSState extends Formatter {
         return this.#align;
     }
 
-    constructor(readonly warnings: ASSStringWarnings = {
-        ignoredTags: new Map<string, number>(),
-        ignoredDrawing: 0,
-        ignoredSpecialCharacter: new Map<string, number>(),
-    }) {
+    constructor(
+        readonly warnings: ASSStringWarnings = {
+            ignoredTags: new Map<string, number>(),
+            ignoredDrawing: 0,
+            ignoredSpecialCharacter: new Map<string, number>(),
+        }
+    ) {
         super();
     }
 
@@ -51,7 +54,6 @@ class ASSState extends Formatter {
             state.#pos = from.#pos;
             state.#align = from.#align;
         }
-
         attrs.forEach((x) => {
             if (typeof x === 'string') switch (x) {
                 case "bold":          state._bold = 1; break;
@@ -91,6 +93,7 @@ class ASSState extends Formatter {
             if (f0 !== f1)
                 result += `\\fs${f1 ? formatASSNumber(f1) : ''}`;
         }
+
         return result.length > 0 ? `{${result}}` : '';
     }
 
