@@ -22,14 +22,23 @@ struct File {
     sha: String,
 }
 
-fn root() -> Result<PathBuf, String> {
+// MLX and CTranslate2 use incompatible weights and Python dependencies.
+fn use_mlx(gpu: bool) -> bool {
+    cfg!(all(target_os = "macos", target_arch = "aarch64")) && gpu
+}
+
+fn root(gpu: bool) -> Result<PathBuf, String> {
     Ok(dirs::data_local_dir()
         .ok_or("installError")?
         .join("com.haha.subtle")
-        .join("whisper-turbo-v1"))
+        .join(if use_mlx(gpu) {
+            "whisper-turbo-mlx-v1"
+        } else {
+            "whisper-turbo-v1"
+        }))
 }
 
-fn manifest(language: &str) -> Result<Vec<File>, String> {
+fn manifest(language: &str, gpu: bool) -> Result<Vec<File>, String> {
     let runtime = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => include_str!("windows.json"),
         ("macos", "aarch64") => include_str!("mac.json"),
@@ -37,6 +46,9 @@ fn manifest(language: &str) -> Result<Vec<File>, String> {
     };
     if !matches!(language, "en" | "fr" | "zh" | "ja") {
         return Err("language".into());
+    }
+    if use_mlx(gpu) {
+        return serde_json::from_str(include_str!("mlx.json")).map_err(|_| "manifest".into());
     }
     let mut files = Vec::new();
     for data in [runtime, include_str!("asr.json")] {
@@ -78,11 +90,11 @@ fn prepared(dir: &Path) -> bool {
 
 // Keep the CPU environment usable while the optional CUDA wheels are installed.
 fn required(dir: &Path, language: &str, gpu: bool) -> Result<Vec<File>, String> {
-    let mut files = manifest(language)?;
+    let mut files = manifest(language, gpu)?;
     if prepared(dir) {
         files.retain(|f| !f.path.starts_with("wheels/") && f.path != "runtime.tar.gz");
     }
-    if gpu && !dir.join("cuda/ready").is_file() {
+    if cfg!(windows) && gpu && !dir.join("cuda/ready").is_file() {
         files.extend(
             serde_json::from_str::<Vec<File>>(include_str!("cuda.json")).map_err(|_| "manifest")?,
         );
@@ -90,10 +102,13 @@ fn required(dir: &Path, language: &str, gpu: bool) -> Result<Vec<File>, String> 
     Ok(files)
 }
 
-fn nvidia_device() -> Option<&'static str> {
+fn gpu_device() -> Option<&'static str> {
     static DEVICE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     DEVICE
         .get_or_init(|| {
+            if use_mlx(true) {
+                return Some("MLX".into());
+            }
             if !cfg!(windows) {
                 return None;
             }
@@ -117,11 +132,11 @@ fn nvidia_device() -> Option<&'static str> {
 
 #[tauri::command]
 pub async fn speech_plan(language: String, gpu: bool) -> Result<Value, String> {
-    let device = tauri::async_runtime::spawn_blocking(nvidia_device)
+    let device = tauri::async_runtime::spawn_blocking(gpu_device)
         .await
         .unwrap_or(None);
     let available = device.is_some();
-    let dir = root()?;
+    let dir = root(gpu && available)?;
     let mut bytes = 0;
     for file in required(&dir, &language, gpu && available)? {
         if fs::metadata(dir.join(&file.path)).map(|m| m.len()).ok() != Some(file.size) {
@@ -213,8 +228,8 @@ pub struct Job {
 fn run(job: Job, channel: Channel<Value>) -> Result<String, String> {
     let _guard = BUSY.try_lock().map_err(|_| "busy")?;
     CANCELLED.store(false, Ordering::Release);
-    let dir = root()?;
-    if job.gpu && nvidia_device().is_none() {
+    let dir = root(job.gpu)?;
+    if job.gpu && gpu_device().is_none() {
         return Err("cudaError".into());
     }
     let items = required(&dir, &job.language, job.gpu)?;
@@ -246,20 +261,18 @@ fn run(job: Job, channel: Channel<Value>) -> Result<String, String> {
 
     // Prompts travel over stdin only. Keep model libraries offline after preparation.
     let mut request = json!(job);
+    request["mlx"] = json!(use_mlx(job.gpu));
     request["items"] = json!(items);
     let mut python = command(interpreter(&dir));
-    python
-        .current_dir(&dir)
-        .env("HF_HUB_OFFLINE", "1")
-        .args([
-            "-I",
-            "-c",
-            concat!(
-                include_str!("transcribe.py"),
-                "\n",
-                include_str!("install.py")
-            ),
-        ]);
+    python.current_dir(&dir).env("HF_HUB_OFFLINE", "1").args([
+        "-I",
+        "-c",
+        concat!(
+            include_str!("transcribe.py"),
+            "\n",
+            include_str!("install.py")
+        ),
+    ]);
     execute(python, Some(request), &channel)
 }
 

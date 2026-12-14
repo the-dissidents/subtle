@@ -106,12 +106,12 @@ def install(items):
         for job in concurrent.futures.as_completed(jobs):
             job.result()
     if not Path("ready").exists():
-        install_cpu(items)
+        install_runtime(items)
     if gpu_wheels:
         install_cuda(gpu_wheels)
 
 
-def install_cpu(items):
+def install_runtime(items):
     emit("install")
     # Install only verified wheels. An interrupted install is rebuilt on retry.
     wheels = [i["path"] for i in items if i["path"].startswith("wheels/")]
@@ -119,7 +119,8 @@ def install_cpu(items):
                     "--no-deps", "--no-compile", "--force-reinstall", *wheels],
                    check=True, stdout=sys.stderr)
     subprocess.run([sys.executable, "-I", "-c",
-                    "import faster_whisper, av"],
+                    "import mlx_whisper, av" if Path("asr/weights.safetensors").is_file()
+                    else "import faster_whisper, av"],
                    check=True, stdout=sys.stderr)
     Path("ready").touch()
     for wheel in wheels:
@@ -150,7 +151,9 @@ if __name__ == "__main__":
         try:
             transcribe(job)
         except (RuntimeError, ImportError, OSError, MemoryError) as error:
-            if job.get("gpu") and any(key in str(error).lower() for key in
+            if job.get("mlx"):
+                emit("mlxError")
+            elif job.get("gpu") and any(key in str(error).lower() for key in
                                       ("cuda", "cudnn", "cublas", "out of memory")):
                 emit("cudaError")
             raise

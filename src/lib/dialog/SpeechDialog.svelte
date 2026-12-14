@@ -56,6 +56,7 @@ async function refresh() {
     const info = await invoke<Plan>('speech_plan', { language, gpu });
     if (requested !== language || useGpu !== gpu) return;
     // Only default to FP16 on hardware verified against the CPU transcript.
+    if (!initialized && info.device === 'MLX') device = 'mlx';
     if (!initialized && info.device?.includes('RTX 4050 Laptop')) device = 'cuda16';
     initialized = true;
     plan = info;
@@ -99,7 +100,7 @@ async function run() {
     else status = $_('ocrdialog.empty-result');
   } catch (error) {
     const code = String(error);
-    status = ['network', 'rateLimit', 'cudaError',
+    status = ['network', 'rateLimit', 'cudaError', 'mlxError',
       'checksum', 'space', 'busy', 'installError'].includes(code)
       ? $_('speech.' + code) : $_('speech.failed', { values: { stage: status } });
   } finally {
@@ -162,8 +163,12 @@ onMount(async () => {
         {#if plan?.available}
           <select aria-label="Device" title={plan.device ?? ''} disabled={busy} bind:value={device}
             onchange={() => queueMicrotask(() => void refresh())}>
-            <option value="cuda16">NVIDIA CUDA · FP16</option>
-            <option value="cuda32">NVIDIA CUDA · FP32</option>
+            {#if plan.device === 'MLX'}
+              <option value="mlx">Apple GPU · MLX</option>
+            {:else}
+              <option value="cuda16">NVIDIA CUDA · FP16</option>
+              <option value="cuda32">NVIDIA CUDA · FP32</option>
+            {/if}
             <option value="cpu">CPU · FP32</option>
           </select>
         {:else}

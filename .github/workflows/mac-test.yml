@@ -6,6 +6,43 @@ on:
 permissions:
   contents: read
 jobs:
+  mlx:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the private MLX runtime on Apple Silicon
+        run: |
+          test "$(uname -m)" = arm64
+          src="$PWD/src-tauri/src/speech"
+          cd "$RUNNER_TEMP"
+          python3 - "$src" <<'PY'
+          import hashlib, json, pathlib, subprocess, sys
+          src = pathlib.Path(sys.argv[1])
+          items = json.loads((src / "mlx.json").read_text())
+          archive = items[0]
+          subprocess.run(["curl", "-fsSL", "--retry", "2", "-o", archive["path"], archive["url"]], check=True)
+          assert hashlib.sha256(pathlib.Path(archive["path"]).read_bytes()).hexdigest() == archive["sha"]
+          subprocess.run(["tar", "-xf", archive["path"]], check=True)
+          pathlib.Path("install.json").write_text(json.dumps(dict(items=items)))
+          PY
+          ./python/bin/python3 -I "$src/install.py" < install.json
+          ./python/bin/python3 -I -m pip check
+          # Hosted Macs may lack Metal passthrough. Verify the weights on CPU there.
+          HF_HUB_OFFLINE=1 ./python/bin/python3 -I - <<'PY'
+          import mlx.core as mx
+          import mlx_whisper
+          import numpy as np
+          device = mx.gpu if mx.metal.is_available() else mx.cpu
+          print("MLX device", device, flush=True)
+          mx.set_default_device(device)
+          result = mlx_whisper.transcribe(np.zeros(16000, dtype=np.float32),
+                  path_or_hf_repo="asr", language="en", initial_prompt="Subtle",
+                  word_timestamps=True, verbose=None)
+          assert "segments" in result
+          PY
   build:
     runs-on: macos-15-intel
     timeout-minutes: 60

@@ -135,6 +135,25 @@ def transcribe(job):
         print(json.dumps(dict(stage=stage, **fields)), file=output, flush=True)
 
     emit = report
+    emit("decode")
+    audio = decode(job)
+    if job.get("mlx"):
+        # PyAV already selected the track and trimmed the audio. Passing the
+        # sample array keeps MLX independent of any system ffmpeg executable.
+        emit("recognize")
+        import mlx.core as mx
+        import mlx_whisper
+        if not mx.metal.is_available():
+            raise RuntimeError("Metal unavailable")
+        mx.set_default_device(mx.gpu)
+        result = mlx_whisper.transcribe(
+            audio, path_or_hf_repo=str(Path("asr").resolve()),
+            language=job["language"], initial_prompt=job["prompt"].strip() or None,
+            word_timestamps=True, verbose=None,
+        )
+        emit("complete", srt=make_srt(result["segments"], job))
+        return
+
     device = "cuda" if job["gpu"] else "cpu"
     if job["gpu"]:
         emit("cudaInit")
@@ -143,8 +162,6 @@ def transcribe(job):
         os.environ["PATH"] = os.pathsep.join([*map(str, bins), os.environ["PATH"]])
 
     from faster_whisper import WhisperModel
-    emit("decode")
-    audio = decode(job)
     emit("recognize")
     precision = "float16" if job["gpu"] and job["half"] else "float32"
     model = WhisperModel(str(Path("asr").resolve()), device=device,
