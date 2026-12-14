@@ -1,4 +1,20 @@
 [
-{"url":"https://download-r2.pytorch.org/whl/cu126/torch-2.8.0%2Bcu126-cp311-cp311-win_amd64.whl","path":"gpu/torch-2.8.0+cu126-cp311-cp311-win_amd64.whl","size":2915474854,"sha":"cfb2c640a8955fbd8686c056802f53a512b610c098960d6dad5800cbc16c02b6"},
-{"url":"https://download-r2.pytorch.org/whl/cu126/torchaudio-2.8.0%2Bcu126-cp311-cp311-win_amd64.whl","path":"gpu/torchaudio-2.8.0+cu126-cp311-cp311-win_amd64.whl","size":4242362,"sha":"48e19338f6fd24588cd5608b21087d00b80e30ddf054d9ce83f792a4b0025d7f"}
+  {
+    "path": "gpu/nvidia_cublas_cu12-12.6.4.1-py3-none-win_amd64.whl",
+    "size": 434535301,
+    "url": "https://files.pythonhosted.org/packages/84/f7/985e9bdbe3e0ac9298fcc8cfa51a392862a46a0ffaccbbd56939b62a9c83/nvidia_cublas_cu12-12.6.4.1-py3-none-win_amd64.whl",
+    "sha": "9e4fa264f4d8a4eb0cdbd34beadc029f453b3bafae02401e999cf3d5a5af75f8"
+  },
+  {
+    "path": "gpu/nvidia_cudnn_cu12-9.5.1.17-py3-none-win_amd64.whl",
+    "size": 565440743,
+    "url": "https://files.pythonhosted.org/packages/b6/b2/3f60d15f037fa5419d9d7f788b100ef33ea913ae5315c87ca6d6fa606c35/nvidia_cudnn_cu12-9.5.1.17-py3-none-win_amd64.whl",
+    "sha": "d7af0f8a4f3b4b9dbb3122f2ef553b45694ed9c384d5a75bab197b8eefb79ab8"
+  },
+  {
+    "path": "gpu/nvidia_cuda_runtime_cu12-12.6.77-py3-none-win_amd64.whl",
+    "size": 891773,
+    "url": "https://files.pythonhosted.org/packages/fa/76/4c80fa138333cc975743fd0687a745fccb30d167f906f13c1c7f9a85e5ea/nvidia_cuda_runtime_cu12-12.6.77-py3-none-win_amd64.whl",
+    "sha": "86c58044c824bf3c173c49a2dbc7a6c8b53cb4e4dca50068be0bf64e9dab3f7f"
+  }
 ]

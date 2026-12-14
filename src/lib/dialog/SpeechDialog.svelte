@@ -2,7 +2,6 @@
 import { onMount, untrack } from 'svelte';
 import { _ } from 'svelte-i18n';
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import DialogBase from '../DialogBase.svelte';
 import TimestampInput from '../TimestampInput.svelte';
 import { Playback } from '../frontend/Playback';
@@ -14,7 +13,7 @@ interface Props {
   close: (result: Subtitles | null) => void;
 }
 
-interface Plan { bytes: number; auth: boolean; available: boolean; device: string | null }
+interface Plan { bytes: number; available: boolean; device: string | null }
 interface Progress { stage: string; done?: number; total?: number }
 
 let { args, close }: Props = $props();
@@ -35,7 +34,7 @@ const languages: Record<string, string> = {
 const initial = untrack(() => tracks.find(t => t.index === args[0]) ?? tracks[0]);
 let track = $state(initial?.index);
 let language = $state(languages[initial?.languageCode] ?? 'en');
-let token = $state('');
+let prompt = $state('');
 let device = $state('cuda32');
 let initialized = false;
 const gpu = $derived(device !== 'cpu');
@@ -46,7 +45,6 @@ let status = $state('');
 let progress = $state<number>();
 let seconds = $state(0);
 let result = $state.raw<Subtitles | null>(null);
-let review = $state(false);
 let closed = false;
 const valid = $derived(start >= first && end > start && end <= last);
 
@@ -78,14 +76,12 @@ async function cancel() {
 async function run() {
   if (!plan || busy || !valid) return;
   busy = true;
-  review = false;
   cancelled = false;
   status = $_('speech.prepare');
   seconds = 0;
   const timer = setInterval(() => seconds++, 1000);
   const channel = new Channel<Progress>(event => {
     if (closed || cancelled) return;
-    if (event.stage === 'review') review = true;
     status = $_('speech.' + event.stage);
     progress = event.total ? (event.done ?? 0) / event.total : undefined;
   });
@@ -93,23 +89,21 @@ async function run() {
     const srt = await invoke<string>('speech_run', {
       job: {
         media: player.source, language, track, start, end, offset,
-        gpu: gpu && plan.available, half: device === 'cuda16', token: token.trim(),
+        gpu: gpu && plan.available, half: device === 'cuda16', prompt: prompt.trim(),
       },
       channel,
     });
     if (closed || cancelled) return;
     result = parseOcrSrtToSubtitles(srt);
-    if (result && review) status = $_('speech.review');
-    else if (result) dialog.close('done');
+    if (result) dialog.close('done');
     else status = $_('ocrdialog.empty-result');
   } catch (error) {
     const code = String(error);
-    status = ['network', 'auth', 'unauthorized', 'forbidden', 'rateLimit', 'cudaError',
+    status = ['network', 'rateLimit', 'cudaError',
       'checksum', 'space', 'busy', 'installError'].includes(code)
       ? $_('speech.' + code) : $_('speech.failed', { values: { stage: status } });
   } finally {
     clearInterval(timer);
-    token = '';
     busy = false;
     progress = undefined;
     if (cancelled) status = $_('ocrdialog.cancelled');
@@ -164,7 +158,7 @@ onMount(async () => {
       </div>
       {#if !valid}<span>{$_('ocrdialog.time-range-invalid')}</span>{/if}
       <div class="row">
-        WhisperX · large-v3
+        Whisper · large-v3-turbo
         {#if plan?.available}
           <select aria-label="Device" title={plan.device ?? ''} disabled={busy} bind:value={device}
             onchange={() => queueMicrotask(() => void refresh())}>
@@ -177,24 +171,16 @@ onMount(async () => {
         {/if}
       </div>
       <div>{$_('speech.local')}</div>
-      {#if plan?.auth && !busy}
-        <div class="row">
-          <button onclick={() => openUrl('https://huggingface.co/pyannote/speaker-diarization-community-1')}>{$_('speech.terms')}</button>
-          <button onclick={() => openUrl('https://huggingface.co/settings/tokens')}>{$_('speech.create')}</button>
-        </div>
-        <label>{$_('speech.paste')}
-          <input type="password" autocomplete="off" bind:value={token} placeholder="hf_…" />
-        </label>
-      {/if}
+      <label>{$_('speech.prompt')}
+        <input type="text" disabled={busy} bind:value={prompt} placeholder={$_('speech.example')} />
+      </label>
       {#if status}<strong role="status">{status}{busy ? ' · ' + seconds + ' s' : ''}</strong>{/if}
-      {#if review && !busy && result}
-        <button onclick={() => dialog.close('done')}>{$_('speech.accept')}</button>
-      {:else if busy}
+      {#if busy}
         <progress max="1" value={progress}></progress>
         {#if progress !== undefined}<small>{Math.floor(progress * 100)}%</small>{/if}
         <button disabled={cancelled} onclick={cancel}>{$_('cancel')}</button>
       {:else}
-        <button class="submit" disabled={!valid || !plan || (plan.auth && !token.trim())}
+        <button class="submit" disabled={!valid || !plan}
           onclick={run}>{plan?.bytes ? $_('speech.begin') + ' (' + size(plan.bytes) + ')' : $_('speech.run')}</button>
       {/if}
     </div>

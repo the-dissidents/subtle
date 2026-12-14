@@ -1,15 +1,9 @@
-"""WhisperX worker. All inference receives samples, never a path to a remote service."""
-import gc
+"""Whisper large-v3-turbo worker. Keep all audio and prompts local."""
 import json
 import math
 import os
 import sys
 from pathlib import Path
-
-# Keep framework caches in the same private environment as the model files.
-for key in ("TORCH_HOME", "HF_HOME", "MPLCONFIGDIR", "NUMBA_CACHE_DIR"):
-    os.environ[key] = str(Path(key.lower()).resolve())
-
 
 def decode(job):
     import av
@@ -117,39 +111,8 @@ def make_srt(segments, job):
     return "\n\n".join(result)
 
 
-def progress(stage):
-    return lambda percent: emit(stage, done=percent, total=100)
-
-
-def recognize(job, audio, device):
-    import whisperx
-    language = job["language"]
-    emit("recognize")
-    # Only the speech recognizer uses optional FP16. Alignment and speaker
-    # clustering stay in full precision, and CPU always uses the FP32 baseline.
-    precision = "float16" if device == "cuda" and job.get("half") else "float32"
-    model = whisperx.load_model(str(Path("asr").resolve()), device, language=language,
-                               compute_type=precision, local_files_only=True,
-                               threads=max(1, (os.cpu_count() or 2) // 2))
-    # Keep the same decoding settings and bound activation memory on laptop GPUs.
-    result = model.transcribe(audio, batch_size=1, language=language,
-                              progress_callback=progress("recognize"))
-    del model
-    gc.collect()
-    if device == "cuda":
-        import torch
-        torch.cuda.empty_cache()
-    if not result["segments"]:
-        return result
-    emit("align")
-    aligner, metadata = whisperx.load_align_model(
-        language, device, model_name=str(Path(language).resolve()))
-    return whisperx.align(result["segments"], aligner, metadata, audio, device,
-                          progress_callback=progress("align"))
-
-
 def transcribe(job):
-    # Reserve stdout for IPC. Dependencies may print status messages and transcripts.
+    # Keep library output away from the JSON event stream.
     global emit
     output = sys.stdout
     sys.stdout = sys.stderr
@@ -158,39 +121,27 @@ def transcribe(job):
         print(json.dumps(dict(stage=stage, **fields)), file=output, flush=True)
 
     emit = report
-    os.environ["NLTK_DATA"] = str(Path("nltk_data").resolve())
-    device = "cpu"
-    if job.get("gpu"):
+    device = "cuda" if job["gpu"] else "cpu"
+    if job["gpu"]:
         emit("cudaInit")
-        # The CUDA wheel supplies the matching cuBLAS and cuDNN libraries for
-        # CTranslate2. Only change DLL search paths inside this isolated worker.
-        overlay = Path("cuda").resolve()
-        sys.path.insert(0, str(overlay))
-        os.environ["PATH"] = str(overlay / "torch/lib") + os.pathsep + os.environ["PATH"]
-        import torch
-        import ctranslate2
-        if not torch.cuda.is_available() or not ctranslate2.get_cuda_device_count():
-            emit("cudaError")
-            raise RuntimeError("CUDA unavailable")
-        device = "cuda"
-        torch.backends.cuda.matmul.allow_tf32 = False
-        torch.backends.cudnn.allow_tf32 = False
-        emit("cudaReady")
+        # Scope CUDA DLL lookup to this worker, independent of system CUDA.
+        bins = list(Path("cuda/nvidia").resolve().glob("*/bin"))
+        os.environ["PATH"] = os.pathsep.join([*map(str, bins), os.environ["PATH"]])
+
+    from faster_whisper import WhisperModel
     emit("decode")
     audio = decode(job)
-    result = recognize(job, audio, device)
-    if result["segments"]:
-        from whisperx.diarize import DiarizationPipeline, assign_word_speakers
-        emit("speakers")
-        gc.collect()
-        if device == "cuda":
-            torch.cuda.empty_cache()
-        pipeline = DiarizationPipeline(model_name=str(Path("dia").resolve()), device=device)
-        turns = pipeline(audio, progress_callback=progress("speakers"))
-        result = assign_word_speakers(turns, result)
-    review = any(not segment.get("words") or
-                 any("speaker" not in word or "start" not in word or "end" not in word
-                     for word in segment["words"]) for segment in result["segments"])
-    if review:
-        emit("review")
-    emit("complete", srt=make_srt(result["segments"], job))
+    emit("recognize")
+    precision = "float16" if job["gpu"] and job["half"] else "float32"
+    model = WhisperModel(str(Path("asr").resolve()), device=device,
+                         compute_type=precision, local_files_only=True)
+    segments, _ = model.transcribe(audio, language=job["language"], vad_filter=True,
+                                   word_timestamps=True, initial_prompt=job["prompt"].strip() or None)
+    # Consume the lazy decoder once and preserve word offsets on the media clock.
+    def timed_segments():
+        for segment in segments:
+            emit("recognize", done=segment.end, total=job["end"] - job["start"])
+            yield dict(start=segment.start, end=segment.end, text=segment.text,
+                       words=[vars(word) for word in segment.words or []])
+
+    emit("complete", srt=make_srt(timed_segments(), job))

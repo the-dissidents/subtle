@@ -1,8 +1,0 @@
-[
-{"path": "en/config.json", "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/config.json", "size": 1596, "sha": "8ca9cc7496e145e37d09cec17d0c3bf9b8523c8e"},
-{"path": "en/model.safetensors", "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/model.safetensors", "size": 377607901, "sha": "8aa76ab2243c81747a1f832954586bc566090c83a0ac167df6f31f0fa917d74a"},
-{"path": "en/preprocessor_config.json", "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/preprocessor_config.json", "size": 159, "sha": "3f24dc078fcba55ee1d417a413847ead40c093a3"},
-{"path": "en/special_tokens_map.json", "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/special_tokens_map.json", "size": 85, "sha": "25bc39604f72700b3b8e10bd69bb2f227157edd1"},
-{"path": "en/tokenizer_config.json", "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/tokenizer_config.json", "size": 163, "sha": "978a15a96dbb2d23e2afbc70137cae6c5ce38c8d"},
-{"path": "en/vocab.json", "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/vocab.json", "size": 291, "sha": "88181b954aa14df68be9b444b3c36585f3078c0a"}
-]

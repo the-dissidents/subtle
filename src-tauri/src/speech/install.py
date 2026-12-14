@@ -1,4 +1,4 @@
-"""Install a pinned, private WhisperX environment without touching system Python."""
+"""Install a pinned, private Whisper Turbo environment without touching system Python."""
 import concurrent.futures
 import hashlib
 import json
@@ -9,7 +9,6 @@ import sys
 import threading
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
 import zipfile
 import time
 
@@ -31,29 +30,15 @@ def valid(path, item):
     return digest.hexdigest() == item["sha"]
 
 
-class ModelRedirect(urllib.request.HTTPRedirectHandler):
-    """Keep authentication on Hub redirects, never on signed CDN URLs."""
-    def redirect_request(self, request, fp, code, msg, headers, newurl):
-        redirected = super().redirect_request(request, fp, code, msg, headers, newurl)
-        auth = request.get_header("Authorization")
-        target = urlsplit(newurl)
-        if redirected and auth and (target.scheme, target.netloc) == ("https", "huggingface.co"):
-            redirected.add_unredirected_header("Authorization", auth)
-        return redirected
-
-
-def download(item, token, advance):
+def download(item, advance):
     path = Path(item["path"])
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
     request = urllib.request.Request(item["url"])
-    if path.parts[0] == "dia":
-        # Only the protected model requires a token.
-        request.add_unredirected_header("Authorization", "Bearer " + token)
     offset = part.stat().st_size if part.exists() else 0
     if 0 < offset < item["size"]:
         request.add_header("Range", f"bytes={offset}-")
-    opener = urllib.request.build_opener(ModelRedirect)
+    opener = urllib.request.build_opener()
     with opener.open(request, timeout=25) as response:
         with part.open("ab" if response.status == 206 else "wb") as stream:
             if response.status == 206:
@@ -68,28 +53,19 @@ def download(item, token, advance):
 
 
 def install_cuda(wheels):
-    # The overlay shadows torch and torchaudio for this worker only. Keep the
-    # previous CPU installation intact if the download or extraction is interrupted.
+    # Extract NVIDIA libraries only inside the private runtime.
     emit("cudaInstall")
     target = Path("cuda")
     target.mkdir(exist_ok=True)
     for wheel in wheels:
         with zipfile.ZipFile(wheel) as archive:
             archive.extractall(target)
-    subprocess.run([sys.executable, "-I", "-B", "-c",
-                    "import sys; sys.path.insert(0, 'cuda'); import torch, torchaudio; "
-                    "assert torch.version.cuda == '12.6'"], check=True, stdout=sys.stderr)
     (target / "ready").touch()
     for wheel in wheels:
         Path(wheel).unlink(missing_ok=True)
 
 
-def install(items, token):
-    # Probe the small gated config before hashing gigabytes of cached weights.
-    config = next((i for i in items if i["path"] == "dia/config.yaml"), None)
-    if config and not Path(config["path"]).exists():
-        emit("authorize")
-        download(config, token, lambda _: None)
+def install(items):
     pending = []
     checked = 0
     total_size = sum(i["size"] for i in items)
@@ -105,13 +81,11 @@ def install(items, token):
         checked += item["size"]
     total = sum(i["size"] for i in pending)
     gpu_wheels = [i["path"] for i in items if i["path"].startswith("gpu/")]
-    unpack = 6_000_000_000 if gpu_wheels else 0
+    unpack = 2_000_000_000 if gpu_wheels else 0
     if not Path("ready").exists():
         unpack += 2_000_000_000
     if shutil.disk_usage(".").free < total + unpack:
         raise OSError("space")
-    # Check gated access before starting multi-gigabyte downloads.
-    pending.sort(key=lambda i: not i["path"].startswith("dia/"))
     done = 0
     updated = 0.0
     lock = threading.Lock()
@@ -127,16 +101,10 @@ def install(items, token):
 
     if pending:
         emit("download", done=0, total=total)
-    if pending and pending[0]["path"].startswith("dia/"):
-        download(pending.pop(0), token, advance)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        jobs = [pool.submit(download, item, token, advance) for item in pending]
+        jobs = [pool.submit(download, item, advance) for item in pending]
         for job in concurrent.futures.as_completed(jobs):
             job.result()
-    if Path("punkt_tab.zip").exists() and not Path("nltk_data/ready").exists():
-        with zipfile.ZipFile("punkt_tab.zip") as archive:
-            archive.extractall("nltk_data/tokenizers")
-        Path("nltk_data/ready").touch()
     if not Path("ready").exists():
         install_cpu(items)
     if gpu_wheels:
@@ -151,7 +119,7 @@ def install_cpu(items):
                     "--no-deps", "--no-compile", "--force-reinstall", *wheels],
                    check=True, stdout=sys.stderr)
     subprocess.run([sys.executable, "-I", "-c",
-                    "import whisperx.asr, whisperx.alignment, whisperx.diarize, av"],
+                    "import faster_whisper, av"],
                    check=True, stdout=sys.stderr)
     Path("ready").touch()
     for wheel in wheels:
@@ -162,9 +130,9 @@ def install_cpu(items):
 if __name__ == "__main__":
     job = json.load(sys.stdin.buffer)
     try:
-        install(job["items"], job.pop("token", ""))
+        install(job["items"])
     except urllib.error.HTTPError as error:
-        emit({401: "unauthorized", 403: "forbidden", 429: "rateLimit"}.get(error.code, "network"))
+        emit({429: "rateLimit"}.get(error.code, "network"))
         sys.exit(1)
     except (urllib.error.URLError, TimeoutError, ConnectionError):
         emit("network")

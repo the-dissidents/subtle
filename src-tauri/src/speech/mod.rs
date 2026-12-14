@@ -1,4 +1,4 @@
-//! Local, opt-in WhisperX environment. Only bundled manifests select executable downloads.
+//! Local, opt-in Whisper Turbo environment. Only bundled manifests select executable downloads.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -26,7 +26,7 @@ fn root() -> Result<PathBuf, String> {
     Ok(dirs::data_local_dir()
         .ok_or("installError")?
         .join("com.haha.subtle")
-        .join("whisperx-3.8.6-v1"))
+        .join("whisper-turbo-v1"))
 }
 
 fn manifest(language: &str) -> Result<Vec<File>, String> {
@@ -35,20 +35,11 @@ fn manifest(language: &str) -> Result<Vec<File>, String> {
         ("macos", "aarch64") => include_str!("mac.json"),
         _ => return Err("platform".into()),
     };
-    let alignment = match language {
-        "en" => include_str!("en.json"),
-        "fr" => include_str!("fr.json"),
-        "zh" => include_str!("zh.json"),
-        "ja" => include_str!("ja.json"),
-        _ => return Err("language".into()),
-    };
+    if !matches!(language, "en" | "fr" | "zh" | "ja") {
+        return Err("language".into());
+    }
     let mut files = Vec::new();
-    for data in [
-        runtime,
-        include_str!("asr.json"),
-        include_str!("dia.json"),
-        alignment,
-    ] {
+    for data in [runtime, include_str!("asr.json")] {
         files.extend(serde_json::from_str::<Vec<File>>(data).map_err(|_| "manifest")?);
     }
     Ok(files)
@@ -132,14 +123,12 @@ pub async fn speech_plan(language: String, gpu: bool) -> Result<Value, String> {
     let available = device.is_some();
     let dir = root()?;
     let mut bytes = 0;
-    let mut auth = false;
     for file in required(&dir, &language, gpu && available)? {
         if fs::metadata(dir.join(&file.path)).map(|m| m.len()).ok() != Some(file.size) {
             bytes += file.size;
-            auth |= file.path.starts_with("dia/");
         }
     }
-    Ok(json!({"bytes":bytes,"auth":auth,"available":available,"device":device}))
+    Ok(json!({"bytes":bytes,"available":available,"device":device}))
 }
 
 // Only one writer may prepare or use the versioned environment at a time.
@@ -218,7 +207,7 @@ pub struct Job {
     start: f64,
     end: f64,
     offset: f64,
-    token: String,
+    prompt: String,
 }
 
 fn run(job: Job, channel: Channel<Value>) -> Result<String, String> {
@@ -255,16 +244,13 @@ fn run(job: Job, channel: Channel<Value>) -> Result<String, String> {
         execute(tar, None, &channel)?;
     }
 
-    // Credentials travel over stdin only. Keep model libraries offline after preparation.
+    // Prompts travel over stdin only. Keep model libraries offline after preparation.
     let mut request = json!(job);
     request["items"] = json!(items);
     let mut python = command(interpreter(&dir));
     python
         .current_dir(&dir)
         .env("HF_HUB_OFFLINE", "1")
-        .env("PYANNOTE_METRICS_ENABLED", "0")
-        // Reuse bytecode in the private runtime across jobs. Recompiling the
-        // entire Torch/WhisperX import tree penalizes short clips in particular.
         .args([
             "-I",
             "-c",
