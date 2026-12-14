@@ -43,6 +43,28 @@ jobs:
                   word_timestamps=True, verbose=None)
           assert "segments" in result
           PY
+          say -v Samantha -o dialogue.aiff "Welcome to the cinema. The movie starts in five minutes."
+          HF_HUB_OFFLINE=1 ./python/bin/python3 -I - "$src" <<'PY'
+          import json, pathlib, subprocess, sys
+          import av
+          import mlx.core as mx
+          if not mx.metal.is_available():
+              print("Skipping GPU worker on a host without Metal")
+              sys.exit(0)
+          src = pathlib.Path(sys.argv[1])
+          worker = "\n".join((src / name).read_text() for name in ("transcribe.py", "install.py"))
+          with av.open("dialogue.aiff") as media:
+              end = media.duration / av.time_base
+          job = dict(media="dialogue.aiff", track=0, start=0, end=end, offset=0,
+                     gpu=True, mlx=True, language="en", prompt="Cinema, movie.",
+                     items=[i for i in json.loads((src / "mlx.json").read_text())
+                            if i["path"].startswith("asr/")])
+          run = subprocess.run([sys.executable, "-I", "-c", worker], input=json.dumps(job),
+                               stdout=subprocess.PIPE, text=True, check=True)
+          srt = json.loads(run.stdout.splitlines()[-1])["srt"]
+          print(srt)
+          assert "-->" in srt and "movie" in srt.lower() and "minutes" in srt.lower()
+          PY
   build:
     runs-on: macos-15-intel
     timeout-minutes: 60
