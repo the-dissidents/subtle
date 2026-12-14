@@ -12,11 +12,13 @@ export async function contextMenu() {
     ? [
         BasicCommands.selectAll.toMenuItem(),
         BasicCommands.selectByChannel.toMenuItem(),
+        BasicCommands.paste.toMenuItem(),
     ]
     : [
         BasicCommands.copyMenu.toMenuItem(),
         BasicCommands.copyChannelText.toMenuItem(),
         BasicCommands.cut.toMenuItem(),
+        BasicCommands.paste.toMenuItem(),
         { item: 'Separator' },
         BasicCommands.deleteSelection.toMenuItem(),
         { item: 'Separator' },

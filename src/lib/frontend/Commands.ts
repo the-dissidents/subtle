@@ -302,7 +302,7 @@ export const BasicCommands: Record<string, AnyUICommand> = {
         }),
     }),
     paste: new UICommand(() => $_('category.editing'),
-        [ CommandBinding.from(['CmdOrCtrl+V'], ['Table']) ],
+        [ CommandBinding.from(['CmdOrCtrl+V'], ['Table', 'Timeline']) ],
     {
         name: () => $_('action.paste'),
         async call() {
@@ -314,11 +314,14 @@ export const BasicCommands: Record<string, AnyUICommand> = {
                 return;
             }
             let position: number;
-            if (Selection.type == 'selection') {
+            if (Frontend.getUIFocus() == 'Table' && Selection.type == 'selection') {
                 position = Source.subs.entries.findIndex((x) => Selection.has(x));
-                // TODO: we don't clear the selection here since it's undesirable to remove the entry you right-clicked on to paste
-                // await Selection.clear();
-            } else position = Source.subs.entries.length;
+                // we don't clear the selection here since it's undesirable to remove
+                // the entry you right-clicked on to paste
+            } else {
+                const last = Source.subs.entries.findLastIndex((x) => x.end <= Playback.position);
+                position = last == -1 ? Source.subs.entries.length : last + 1;
+            }
 
             const entries = SubtitleUtil.merge(Source.subs, portion, {
                 position: { type: 'custom', customPosition: position },
@@ -331,7 +334,17 @@ export const BasicCommands: Record<string, AnyUICommand> = {
                     },
                 selection: 'all'
             });
+
             if (entries.length > 0) {
+                if (Frontend.getUIFocus() == 'Timeline') {
+                    // shift pasted entries to the cursor's position
+                    const d = Playback.position - Math.min(...entries.map((x) => x.start));
+                    entries.forEach((x) => {
+                        x.start += d;
+                        x.end += d;
+                    });
+                }
+
                 await Source.markChanged(ChangeType.General, $_('action.paste'));
                 await Selection.set(entries);
                 Frontend.setStatus($_('msg.pasted'));
