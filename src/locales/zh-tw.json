@@ -773,6 +773,8 @@
     "cancelled": "已取消辨識並釋放快取資源",
     "cancelled-retained": "已取消辨識，已保留 {n} 條已辨識字幕。關閉此對話框即可匯入。",
     "cancelling": "正在取消並清理資源…",
+    "confidence-threshold": "置信度門檻",
+    "confidence-threshold-d": "捨棄低於此置信度的辨識結果（預設 90%）",
     "current-timestamp": "目前時間",
     "empty-result": "未辨識到有效字幕，請調整辨識區域（ROI）、取樣時間或語言設定後重試。",
     "header": "字幕 OCR 辨識轉換",

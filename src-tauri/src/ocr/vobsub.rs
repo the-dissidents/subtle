@@ -41,6 +41,7 @@ pub fn run_vobsub_ocr(
     subtitle_stream_index: usize,
     language: &str,
     similarity_threshold: f64,
+    confidence_threshold: f32,
     start_time: Option<f64>,
     end_time: Option<f64>,
     cancel_flag: &Arc<AtomicBool>,
@@ -68,14 +69,15 @@ pub fn run_vobsub_ocr(
     let (t_start, t_end_opt) = resolve_time_range(total_duration, start_time, end_time)?;
     let effective_end = t_end_opt.unwrap_or(total_duration);
     info!(
-        "vobsub: starting OCR path={} stream={} codec={} range={:.2}..{:.2} lang={} similarity={:.2}",
+        "vobsub: starting OCR path={} stream={} codec={} range={:.2}..{:.2} lang={} similarity={:.2} confidence={:.2}",
         path.display(),
         subtitle_stream_index,
         codec_id.name(),
         t_start,
         effective_end,
         language,
-        similarity_threshold
+        similarity_threshold,
+        confidence_threshold
     );
     let effective_span = (effective_end - t_start).max(0.1);
     let total_bytes = (demuxer.byte_size() as f64).max(1.0);
@@ -280,7 +282,7 @@ pub fn run_vobsub_ocr(
         let ocr_out = ocr_session.recognize_gray(&prepared_buf, cancel_flag)?;
         let meaningful = !ocr_out.text.trim().is_empty()
             && ocr_out.confidence.is_finite()
-            && ocr_out.confidence >= postprocess::MIN_CUE_CONFIDENCE;
+            && ocr_out.confidence >= confidence_threshold;
         if !meaningful {
             continue;
         }
@@ -342,7 +344,8 @@ pub fn run_vobsub_ocr(
 
     let raw_cue_count = raw_cues.len();
     let _ = similarity_threshold;
-    let (srt, count) = postprocess::finalize_cues_to_srt_minimal(raw_cues);
+    let (srt, count) =
+        postprocess::finalize_cues_to_srt_minimal(raw_cues, confidence_threshold);
     info!(
         "vobsub: finished raw_cues={} final_cues={} elapsed={:.2}s",
         raw_cue_count,

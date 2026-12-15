@@ -22,8 +22,8 @@ use crate::ocr::{
 };
 
 use super::{
-    IDLE_MAD_THRESH, IDLE_XOR_THRESH, MAX_UNVERIFIED_SPAN_SEC, MIN_HARDSUB_CONF,
-    MIN_RING_SLOT_INTERVAL_SEC, RING_CAP, RoiSlot, ScanWindow, combine_multi_anchor_cues,
+    IDLE_MAD_THRESH, IDLE_XOR_THRESH, MAX_UNVERIFIED_SPAN_SEC, MIN_RING_SLOT_INTERVAL_SEC,
+    RING_CAP, RoiSlot, ScanWindow, combine_multi_anchor_cues,
 };
 use super::tracking::{
     locate_compensated_offset, locate_compensated_onset, open_capped_video_decoder,
@@ -47,6 +47,7 @@ fn recognize_frame_roi(
     px_roi: (u32, u32, u32, u32),
     curr_sig: &RoiSignature,
     high_contrast: bool,
+    confidence_threshold: f32,
     rgb_buf: &mut image::RgbImage,
     cancel_flag: &AtomicBool,
 ) -> Result<Option<RecognizedFrame>, String> {
@@ -56,7 +57,7 @@ fn recognize_frame_roi(
     if text.is_empty() {
         return Ok(None);
     }
-    if !out.confidence.is_finite() || out.confidence < MIN_HARDSUB_CONF {
+    if !out.confidence.is_finite() || out.confidence < confidence_threshold {
         return Ok(None);
     }
     let bbox = lines_to_grid_bbox(
@@ -87,6 +88,7 @@ pub(super) fn run_anchor_fast_pipeline(
     sample_fps: f64,
     high_contrast: bool,
     similarity_threshold: f64,
+    confidence_threshold: f32,
     ocr_session: &mut OcrSession,
     cancel_flag: &Arc<AtomicBool>,
     channel: &Channel<OcrEvent>,
@@ -108,7 +110,7 @@ pub(super) fn run_anchor_fast_pipeline(
     let coarse_interval = 1.0 / sample_fps.clamp(1.0, 8.0);
     let ring_slot_interval = MIN_RING_SLOT_INTERVAL_SEC.min(coarse_interval * 0.5);
     info!(
-        "hardsub: fast pipeline start stream={} frame={}x{} anchors={} sample_fps={:.2} coarse_interval={:.3}s ring_interval={:.3}s high_contrast={} similarity={:.2} range={:.2}..{}",
+        "hardsub: fast pipeline start stream={} frame={}x{} anchors={} sample_fps={:.2} coarse_interval={:.3}s ring_interval={:.3}s high_contrast={} similarity={:.2} confidence={:.2} range={:.2}..{}",
         target_stream_idx,
         frame_w,
         frame_h,
@@ -118,6 +120,7 @@ pub(super) fn run_anchor_fast_pipeline(
         ring_slot_interval,
         high_contrast,
         similarity_threshold,
+        confidence_threshold,
         window.t_start,
         window.t_end.map_or_else(|| "end".to_string(), |end| format!("{end:.2}"))
     );
@@ -291,6 +294,7 @@ pub(super) fn run_anchor_fast_pipeline(
                         tr.px_roi,
                         &curr_sig,
                         high_contrast,
+                        confidence_threshold,
                         &mut ocr_rgb_buf,
                         cancel_flag.as_ref(),
                     )?;
@@ -352,6 +356,7 @@ pub(super) fn run_anchor_fast_pipeline(
                             tr.px_roi,
                             &curr_sig,
                             high_contrast,
+                            confidence_threshold,
                             &mut ocr_rgb_buf,
                             cancel_flag.as_ref(),
                         )?;
@@ -403,6 +408,7 @@ pub(super) fn run_anchor_fast_pipeline(
                             tr.px_roi,
                             &curr_sig,
                             high_contrast,
+                            confidence_threshold,
                             &mut ocr_rgb_buf,
                             cancel_flag.as_ref(),
                         )?;
@@ -475,6 +481,7 @@ pub(super) fn run_anchor_fast_pipeline(
                         tr.px_roi,
                         &curr_sig,
                         high_contrast,
+                        confidence_threshold,
                         &mut ocr_rgb_buf,
                         cancel_flag.as_ref(),
                     )?;
@@ -594,7 +601,7 @@ pub(super) fn run_anchor_fast_pipeline(
 
     let per_anchor_final: Vec<Vec<FinalSrtCue>> = per_anchor_raw
         .into_iter()
-        .map(postprocess::merge_and_filter_cues_minimal)
+        .map(|cues| postprocess::merge_and_filter_cues_minimal(cues, confidence_threshold))
         .collect();
 
     let per_anchor_counts: Vec<usize> = per_anchor_final.iter().map(Vec::len).collect();

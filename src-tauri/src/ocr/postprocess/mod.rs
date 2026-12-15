@@ -3,9 +3,6 @@
 
 use std::fmt::Write as _;
 
-/// Minimum OCR confidence required to keep a cue.
-pub const MIN_CUE_CONFIDENCE: f32 = 0.52;
-
 #[derive(Clone, Debug)]
 pub struct RawOcrCue {
     pub start: f64,
@@ -23,7 +20,10 @@ pub struct FinalSrtCue {
 
 /// Trim text, drop empty/low-confidence cues, and merge adjacent cues only when
 /// their trimmed text is identical and the gap is at most 0.5 s.
-pub fn merge_and_filter_cues_minimal(cues: Vec<RawOcrCue>) -> Vec<FinalSrtCue> {
+pub fn merge_and_filter_cues_minimal(
+    cues: Vec<RawOcrCue>,
+    min_confidence: f32,
+) -> Vec<FinalSrtCue> {
     let mut out: Vec<FinalSrtCue> = Vec::new();
     for raw in cues {
         let text = raw.text.trim().to_string();
@@ -31,7 +31,7 @@ pub fn merge_and_filter_cues_minimal(cues: Vec<RawOcrCue>) -> Vec<FinalSrtCue> {
             || !raw.start.is_finite()
             || !raw.end.is_finite()
             || !raw.confidence.is_finite()
-            || raw.confidence < MIN_CUE_CONFIDENCE
+            || raw.confidence < min_confidence
         {
             continue;
         }
@@ -91,8 +91,8 @@ pub fn format_srt(cues: &[FinalSrtCue]) -> String {
     out
 }
 
-pub fn finalize_cues_to_srt_minimal(cues: Vec<RawOcrCue>) -> (String, usize) {
-    let final_cues = merge_and_filter_cues_minimal(cues);
+pub fn finalize_cues_to_srt_minimal(cues: Vec<RawOcrCue>, min_confidence: f32) -> (String, usize) {
+    let final_cues = merge_and_filter_cues_minimal(cues, min_confidence);
     let count = final_cues.len();
     (format_srt(&final_cues), count)
 }
@@ -129,7 +129,7 @@ mod tests {
                 confidence: 0.9,
             },
         ];
-        let out = merge_and_filter_cues_minimal(cues);
+        let out = merge_and_filter_cues_minimal(cues, 0.5);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].text, "hello");
         assert!((out[0].start - 1.0).abs() < 1e-9);
@@ -139,12 +139,13 @@ mod tests {
 
     #[test]
     fn minimal_merge_drops_low_or_invalid_confidence_cues() {
+        let threshold = 0.6;
         let cues = vec![
             RawOcrCue {
                 start: 1.0,
                 end: 2.0,
                 text: "low".to_string(),
-                confidence: MIN_CUE_CONFIDENCE - 0.01,
+                confidence: threshold - 0.01,
             },
             RawOcrCue {
                 start: 2.0,
@@ -156,10 +157,10 @@ mod tests {
                 start: 3.0,
                 end: 4.0,
                 text: "kept".to_string(),
-                confidence: MIN_CUE_CONFIDENCE,
+                confidence: threshold,
             },
         ];
-        let out = merge_and_filter_cues_minimal(cues);
+        let out = merge_and_filter_cues_minimal(cues, threshold);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].text, "kept");
     }

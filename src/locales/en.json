@@ -773,6 +773,8 @@
     "cancelled": "OCR cancelled and resources released",
     "cancelled-retained": "OCR cancelled; retained {n} recognized entries. Close this dialog to import them.",
     "cancelling": "Cancelling and releasing buffers...",
+    "confidence-threshold": "Confidence threshold",
+    "confidence-threshold-d": "Discard recognized results below this confidence (default 90%)",
     "current-timestamp": "Current time",
     "empty-result": "No valid subtitles were recognized. Adjust the ROI region, preview position, or OCR language and try again.",
     "header": "Subtitle OCR Conversion",

@@ -30,6 +30,7 @@ const ZOcrMemorized = z.object({
   language: z.string(),
   sampleFps: z.number(),
   similarityPercent: z.number(),
+  confidencePercent: z.optional(z.number()),
   highContrast: z.boolean(),
   autoDetectRoi: z.optional(z.boolean()),
   roi: z.object({
@@ -44,6 +45,7 @@ const savedSettings = Memorized.$('ocrDialogSettings', ZOcrMemorized, {
   language: 'auto',
   sampleFps: 3,
   similarityPercent: 85,
+  confidencePercent: 90,
   highContrast: false,
   autoDetectRoi: true,
   roi: { ...DEFAULT_OCR_ROI },
@@ -101,6 +103,7 @@ let languages = $state<OcrLanguageInfo[]>(FALLBACK_LANGUAGES);
 let language = $state<string>(savedSettings.get().language);
 let sampleFps = $state<number>(savedSettings.get().sampleFps);
 let similarityPercent = $state<number>(savedSettings.get().similarityPercent);
+let confidencePercent = $state<number>(savedSettings.get().confidencePercent ?? 90);
 let highContrast = $state<boolean>(savedSettings.get().highContrast);
 let autoDetectRoi = $state<boolean>(savedSettings.get().autoDetectRoi ?? true);
 let roi = $state<OcrRoi>(clampOcrRoi(savedSettings.get().roi));
@@ -175,6 +178,7 @@ function persistSettings() {
     language,
     sampleFps: Math.min(8, Math.max(1, sampleFps)),
     similarityPercent: Math.min(98, Math.max(75, similarityPercent)),
+    confidencePercent: Math.min(99, Math.max(0, confidencePercent)),
     highContrast,
     autoDetectRoi,
     roi: clampOcrRoi(roi),
@@ -397,6 +401,7 @@ async function startOcr() {
         path: videoPath,
         language,
         similarityThreshold: Math.min(0.98, Math.max(0.75, similarityPercent / 100)),
+        confidenceThreshold: Math.min(0.99, Math.max(0, confidencePercent / 100)),
         startTime: taskStart,
         endTime: taskEnd,
         source:
@@ -651,6 +656,21 @@ onMount(async () => {
         />
         <span>%</span>
         <span class="hint-inline">{$_('ocrdialog.similarity-d')}</span>
+      </div>
+    </ConfigRow>
+
+    <ConfigRow name={$_('ocrdialog.confidence-threshold')}>
+      <div class="inline-controls">
+        <NumberInput
+          min="0"
+          max="99"
+          step="1"
+          disabled={isRunning}
+          bind:value={confidencePercent}
+          onchange={() => persistSettings()}
+        />
+        <span>%</span>
+        <span class="hint-inline">{$_('ocrdialog.confidence-threshold-d')}</span>
       </div>
     </ConfigRow>
 

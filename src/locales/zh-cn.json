@@ -774,6 +774,8 @@
     "cancelled": "已取消识别并释放缓存资源",
     "cancelled-retained": "已取消识别，已保留 {n} 条已识别字幕。关闭此对话框即可导入。",
     "cancelling": "正在取消并清理资源…",
+    "confidence-threshold": "置信度阈值",
+    "confidence-threshold-d": "丢弃低于此置信度的识别结果（默认 90%）",
     "current-timestamp": "当前时间",
     "empty-result": "未识别到有效字幕，请调整识别区域（ROI）、采样时间或语言设置后重试。",
     "header": "字幕 OCR 识别转换",

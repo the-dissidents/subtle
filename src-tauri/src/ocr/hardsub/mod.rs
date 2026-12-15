@@ -47,8 +47,6 @@ impl ScanWindow {
     }
 }
 
-/// Minimum OCR confidence required to accept a hard-subtitle OCR result.
-const MIN_HARDSUB_CONF: f32 = 0.55;
 /// MAD threshold (`0..255`) for idle-state onset detection.
 const IDLE_MAD_THRESH: f32 = 8.0;
 /// Stroke-mask XOR threshold (`0..1`) for idle-state onset detection.
@@ -185,6 +183,7 @@ pub fn run_hardsub_ocr(
     high_contrast: bool,
     language: &str,
     similarity_threshold: f64,
+    confidence_threshold: f32,
     start_time: Option<f64>,
     end_time: Option<f64>,
     cancel_flag: &Arc<AtomicBool>,
@@ -197,7 +196,7 @@ pub fn run_hardsub_ocr(
     let window = ScanWindow { t_start, t_end };
     let task_start = Instant::now();
     info!(
-        "hardsub: starting OCR path={} video_stream={} range={:.2}..{} auto_anchor={} preset_anchors={} sample_fps={:.2} high_contrast={} lang={} similarity={:.2}",
+        "hardsub: starting OCR path={} video_stream={} range={:.2}..{} auto_anchor={} preset_anchors={} sample_fps={:.2} high_contrast={} lang={} similarity={:.2} confidence={:.2}",
         path.display(),
         video_stream_index,
         t_start,
@@ -207,7 +206,8 @@ pub fn run_hardsub_ocr(
         sample_fps,
         high_contrast,
         language,
-        similarity_threshold
+        similarity_threshold,
+        confidence_threshold
     );
 
     let mut ocr_session = OcrSession::create(language, |msg| {
@@ -274,6 +274,7 @@ pub fn run_hardsub_ocr(
         sample_fps,
         high_contrast,
         similarity_threshold,
+        confidence_threshold,
         &mut ocr_session,
         cancel_flag,
         channel,

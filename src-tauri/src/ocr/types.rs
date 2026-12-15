@@ -27,6 +27,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_confidence_threshold() -> f32 {
+    0.9
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -63,6 +67,8 @@ pub struct OcrTaskConfig {
     pub path: String,
     pub language: String,
     pub similarity_threshold: f64,
+    #[serde(default = "default_confidence_threshold")]
+    pub confidence_threshold: f32,
     #[serde(default)]
     pub start_time: Option<f64>,
     #[serde(default)]
