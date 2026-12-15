@@ -18,6 +18,7 @@ import {
     DEFAULT_OCR_ROI,
     getBitmapSubtitleStreams,
     isBitmapSubtitleCodec,
+    isOcrSupportedPlatform,
     parseOcrSrtToSubtitles,
 } from '../lib/core/OcrUtils';
 import { RichText } from '../lib/core/RichText';
@@ -41,6 +42,13 @@ describe('OcrUtils', () => {
         const bitmapTracks = getBitmapSubtitleStreams(streams);
         expect(bitmapTracks).toHaveLength(1);
         expect(bitmapTracks[0].index).toBe(3);
+    });
+
+    test('disables OCR only on Intel macOS builds', () => {
+        expect(isOcrSupportedPlatform('macos', 'aarch64')).toBe(true);
+        expect(isOcrSupportedPlatform('macos', 'x86_64')).toBe(false);
+        expect(isOcrSupportedPlatform('windows', 'x86_64')).toBe(true);
+        expect(isOcrSupportedPlatform('linux', 'x86_64')).toBe(true);
     });
 
     test('clamps ROI coordinates safely within normalized [0, 1] frame bounds', () => {

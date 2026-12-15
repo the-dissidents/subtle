@@ -15,9 +15,6 @@ mod diff;
 mod subz;
 mod ocr;
 
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-compile_error!("Intel macOS is no longer supported; build the aarch64-apple-darwin target");
-
 use std::panic;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};

@@ -14,7 +14,7 @@ SCRIPT_DIR=$(dirname "$0")
 VERSION=$(jq -r '.version' <"$SCRIPT_DIR/package.json")
 
 # Go to the bundle directory
-BUNDLE_DIR="$SCRIPT_DIR/src-tauri/target/aarch64-apple-darwin/release/bundle/macos"
+BUNDLE_DIR="$SCRIPT_DIR/src-tauri/target/universal-apple-darwin/release/bundle/macos"
 
 if [ ! -d "$BUNDLE_DIR" ]; then
   echo "Bundle directory not found: $BUNDLE_DIR"

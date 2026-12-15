@@ -99,6 +99,7 @@ impl HardwareDecoder {
     }
 
     /// Returns true when `frame` is backed by a GPU hardware surface.
+    #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), allow(dead_code))]
     #[inline]
     pub fn is_hw_frame(frame: &Frame) -> bool {
         unsafe {

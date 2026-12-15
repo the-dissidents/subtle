@@ -36,5 +36,5 @@ fi
 
 export FFMPEG_SOURCE_PATH="${FFMPEG_SOURCE}"
 
-cargo tauri build --target aarch64-apple-darwin --bundles app
+cargo tauri build --target universal-apple-darwin --bundles app
 bash "${SCRIPT_DIR}/mac-repack-test.sh"

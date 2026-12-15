@@ -17,25 +17,36 @@
     clippy::unnecessary_wraps
 )]
 
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub mod engine;
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub mod hardsub;
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub mod postprocess;
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub mod preprocess;
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub mod vobsub;
 
 use std::collections::HashMap;
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 use std::path::Path;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 use ffmpeg::{Rescale, format, software::scaling};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{State, ipc};
 
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 use crate::media::{demux, units, video};
+
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const OCR_UNAVAILABLE_MESSAGE: &str = "OCR is not available on Intel Macs";
 
 /// Normalized `[0.0, 1.0]` rectangular Region of Interest relative to the video frame.
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -108,6 +119,7 @@ pub struct OcrTaskConfig {
 }
 
 /// Validates and normalizes optional `[start_time, end_time]` bounds against `total_duration`.
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub fn resolve_time_range(
     total_duration: f64,
     start_time: Option<f64>,
@@ -147,6 +159,7 @@ pub fn resolve_time_range(
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", tag = "event", content = "data")]
 #[ts(export)]
+#[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), allow(dead_code))]
 pub enum OcrEvent {
     #[serde(rename_all = "camelCase")]
     Progress {
@@ -180,6 +193,7 @@ impl OcrTaskRegistry {
         }
     }
 
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     fn register(&mut self, task_id: u32) -> Arc<AtomicBool> {
         if let Some(existing) = self.tasks.remove(&task_id) {
             existing.store(true, Ordering::SeqCst);
@@ -198,16 +212,19 @@ impl OcrTaskRegistry {
         }
     }
 
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     fn remove(&mut self, task_id: u32) {
         self.tasks.remove(&task_id);
     }
 }
 
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 struct TaskCleanupGuard {
     task_id: u32,
     registry: Arc<Mutex<OcrTaskRegistry>>,
 }
 
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 impl Drop for TaskCleanupGuard {
     fn drop(&mut self) {
         if let Ok(mut reg) = self.registry.lock() {
@@ -216,11 +233,19 @@ impl Drop for TaskCleanupGuard {
     }
 }
 
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 #[tauri::command]
 pub fn ocr_get_languages() -> Result<Vec<OcrLanguageInfo>, String> {
     engine::query_available_languages()
 }
 
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[tauri::command]
+pub fn ocr_get_languages() -> Result<Vec<OcrLanguageInfo>, String> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 #[tauri::command]
 pub async fn ocr_detect_anchors(
     path: String,
@@ -245,11 +270,24 @@ pub async fn ocr_detect_anchors(
     .map_err(|e| format!("自动探测字幕范围异常：{e}"))?
 }
 
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[tauri::command]
+pub async fn ocr_detect_anchors(
+    _path: String,
+    _video_id: i32,
+    _language: String,
+    _start_time: Option<f64>,
+    _end_time: Option<f64>,
+) -> Result<Vec<OcrAnchor>, String> {
+    Err(OCR_UNAVAILABLE_MESSAGE.to_string())
+}
+
 #[tauri::command]
 pub fn ocr_cancel_task(task_id: u32, state: State<'_, Arc<Mutex<OcrTaskRegistry>>>) -> bool {
     state.lock().is_ok_and(|mut reg| reg.cancel(task_id))
 }
 
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 #[tauri::command]
 pub fn ocr_start_task(
     config: OcrTaskConfig,
@@ -336,6 +374,16 @@ pub fn ocr_start_task(
     Ok(())
 }
 
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[tauri::command]
+pub fn ocr_start_task(
+    _config: OcrTaskConfig,
+    _state: State<'_, Arc<Mutex<OcrTaskRegistry>>>,
+    _channel: Channel<OcrEvent>,
+) -> Result<(), String> {
+    Err(OCR_UNAVAILABLE_MESSAGE.to_string())
+}
+
 /// Decodes a single preview video frame near `time` (in seconds) in-memory and returns
 /// compact scaled RGBA pixels for interactive ROI selection in the dialog.
 ///
@@ -346,6 +394,7 @@ pub fn ocr_start_task(
 /// - `orig_height`    : `u32` (little-endian)
 /// - `actual_time`    : `f64` (little-endian, seconds)
 /// - `rgba_pixels`    : `[u8; out_width * out_height * 4]`
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 #[tauri::command]
 pub async fn ocr_grab_preview_frame(
     path: String,
@@ -360,6 +409,18 @@ pub async fn ocr_grab_preview_frame(
     .map_err(|e| format!("预览帧任务异常：{e}"))?
 }
 
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[tauri::command]
+pub async fn ocr_grab_preview_frame(
+    _path: String,
+    _video_id: i32,
+    _time: f64,
+    _max_width: u32,
+) -> Result<ipc::Response, String> {
+    Err(OCR_UNAVAILABLE_MESSAGE.to_string())
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 fn grab_preview_frame_sync(
     path: &Path,
     video_id: i32,

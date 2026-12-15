@@ -50,6 +50,8 @@ allsorts = "0.16.0"
 anyhow = "1.0.100"
 zstd = "0.13.3"
 rapidfuzz = "0.5.0"
+
+[target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
 image = { version = "0.25.10", default-features = false }
 dirs = "6.0.0"
 subtle-ocr-core = { path = "ocr-core" }
@@ -69,6 +71,7 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [workspace]
 members = ["ocr-core"]
+default-members = ["."]
 
 [patch.crates-io]
 ffmpeg-sys-next = { git = "https://github.com/the-dissidents/rust-ffmpeg-sys.git", branch = "official" }

@@ -14,7 +14,7 @@ import { Frontend, guard, guardAsync } from "./Frontend";
 import { MediaPlayerInterface, type MediaPlayer } from "$lib/component/preview/MediaPlayer";
 import type { SeekOptions } from "$lib/component/preview/PlayerBuffer";
 import { convertBackendSubtitles } from "$lib/core/formats/BackendSubtitles";
-import { getBitmapSubtitleStreams } from "$lib/core/OcrUtils";
+import { getBitmapSubtitleStreams, isOcrSupportedPlatform } from "$lib/core/OcrUtils";
 import type { Subtitles } from "$lib/core/Subtitles.svelte";
 import { SubtitleUtil } from "$lib/core/SubtitleUtil.svelte";
 import { Dialog } from "$lib/dialog";
@@ -269,7 +269,7 @@ export const PlaybackCommands = {
         [ ],
     {
         name: () => $_('action.ocr-subtitles'),
-        isApplicable: () => get(Playback.loadState) == 'loaded',
+        isApplicable: () => get(Playback.loadState) == 'loaded' && isOcrSupportedPlatform(),
         items: () => {
             const streams = Playback.player?.streams ?? [];
             const hasVideo = streams.some((x) => x.type == 'video');

@@ -1,7 +1,16 @@
+import { arch, platform } from "@tauri-apps/plugin-os";
 import type { OcrRoi } from "$lib/bindings/OcrRoi";
 import type { StreamDescription } from "$lib/bindings/StreamDescription";
 import { SRTSubtitles } from "$lib/core/formats/SRT.svelte";
 import type { Subtitles } from "$lib/core/Subtitles.svelte";
+
+/** OCR is compiled out on Intel Macs (the universal x86_64 slice). */
+export function isOcrSupportedPlatform(
+    osPlatform: string = platform(),
+    osArch: string = arch()
+): boolean {
+    return !(osPlatform === 'macos' && osArch === 'x86_64');
+}
 
 /** Default normalized ROI locked to the standard bottom subtitle region. */
 export const DEFAULT_OCR_ROI: Readonly<OcrRoi> = {

@@ -52,6 +52,7 @@ import { Fonts } from '$lib/Fonts';
 import { Dialog } from '$lib/dialog';
 import DialogOutlet, { openDialog } from '$lib/DialogOutlet.svelte';
 import { COMPATIBILITY_ENCODINGS, CompatibilityEncodingId } from '$lib/core/Compatibility';
+import { isOcrSupportedPlatform } from '$lib/core/OcrUtils';
 
 import * as z from "zod/v4-mini";
 import { onMount } from 'svelte';
@@ -367,7 +368,7 @@ observer.observe({ type: 'paint', buffered: true });
       <li>
         <Tooltip text={$_('action.ocr-subtitles')} position="bottom">
           <button onclick={() => PlaybackCommands.ocrSubtitles.menu()}
-              disabled={$loadState !== 'loaded'}>
+              disabled={$loadState !== 'loaded' || !isOcrSupportedPlatform()}>
             <ScanTextIcon />
           </button>
         </Tooltip>
