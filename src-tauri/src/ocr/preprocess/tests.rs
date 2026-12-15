@@ -1,5 +1,4 @@
 use super::*;
-use crate::ocr::engine::OcrLineMetric;
 
 #[test]
 fn vobsub_autocrop_separates_bright_glyph_from_dark_outline_and_pads() {
@@ -110,21 +109,13 @@ fn local_bbox_presence_detects_short_subtitle_disappearance_despite_busy_static_
     let global_diff = diff_signatures(&confirmed_sig, &vanished_sig);
     assert!(global_diff.dilated_glyph_iou > 0.65);
 
-    // Local `GridBBox` around the recognized subtitle (ocr_img_size = 352x128 with PAD=16)
-    let lines = vec![OcrLineMetric {
-        text: "我知道".to_string(),
-        x: 132.0 + 16.0,
-        y: 36.0 + 16.0,
-        width: 56.0,
-        height: 26.0,
-        word_count: 1,
-    }];
-    let bbox = lines_to_grid_bbox(
-        &lines,
-        (352, 128),
-        confirmed_sig.grid_w,
-        confirmed_sig.grid_h,
-    );
+    // Local `GridBBox` around the subtitle region (320x96 ROI -> 160x48 signature grid).
+    let bbox = GridBBox {
+        gx0: 65,
+        gy0: 17,
+        gx1: 95,
+        gy1: 32,
+    };
 
     let same_check = check_active_subtitle_presence(&confirmed_sig, bbox, &confirmed_sig);
     assert!(same_check.unchanged);

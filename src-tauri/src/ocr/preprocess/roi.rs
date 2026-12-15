@@ -2,7 +2,7 @@ use ffmpeg::{format, software::scaling};
 
 use crate::ocr::OcrRoi;
 
-use super::gray::{GrayBuffer, upscale_2x_bilinear};
+use super::gray::GrayBuffer;
 
 /// Clamps normalized ROI `[0..1]` coordinates into safe pixel bounds `(x, y, w, h)`.
 pub fn compute_pixel_roi(frame_w: u32, frame_h: u32, roi: &OcrRoi) -> (u32, u32, u32, u32) {
@@ -387,85 +387,5 @@ impl RoiExtractor {
         self.extract_subrect_into_rgb(decoded, px_roi, scale, 16, 16, high_contrast, out_rgb)
     }
 
-    /// Extracts a tightly-trimmed single-line subtitle RGB crop directly from `decoded` without
-    /// bulky DBNet padding, ready for `OcrSession::recognize_line_batch` (`[N, 3, 48, W]`).
-    pub fn extract_line_crop_rgb(
-        &mut self,
-        decoded: &ffmpeg::frame::Video,
-        px_rect: (u32, u32, u32, u32),
-        high_contrast: bool,
-    ) -> Result<image::RgbImage, String> {
-        let mut crop = image::RgbImage::new(1, 1);
-        self.extract_subrect_into_rgb(decoded, px_rect, 1, 6, 2, high_contrast, &mut crop)?;
-        Ok(crop)
-    }
-}
 
-/// Fallback grayscale ROI preparation for OCR when only a buffered `GrayBuffer` is available.
-pub fn prepare_hardsub_for_ocr(
-    roi_gray: &GrayBuffer,
-    high_contrast: bool,
-    scratch: &mut GrayBuffer,
-    out: &mut GrayBuffer,
-) {
-    if roi_gray.is_empty() {
-        out.resize_fill(0, 0, 0);
-        return;
-    }
-
-    let source: &GrayBuffer = if roi_gray.height < 56 && roi_gray.width * 2 <= 3800 {
-        upscale_2x_bilinear(roi_gray, scratch);
-        scratch
-    } else {
-        roi_gray
-    };
-
-    const PAD: u32 = 16;
-    let ow = source.width + PAD * 2;
-    let oh = source.height + PAD * 2;
-
-    let mut border_sum: u64 = 0;
-    let mut border_cnt: u64 = 0;
-    let sw = source.width as usize;
-    let sh = source.height as usize;
-    for x in 0..sw {
-        border_sum += u64::from(source.data[x]) + u64::from(source.data[(sh - 1) * sw + x]);
-        border_cnt += 2;
-    }
-    let pad_fill = if high_contrast {
-        16u8
-    } else {
-        ((border_sum / border_cnt.max(1)) as u8).clamp(16, 240)
-    };
-
-    out.resize_fill(ow, oh, pad_fill);
-
-    if high_contrast {
-        let mut p_low = 255u8;
-        let mut p_high = 0u8;
-        for &v in &source.data {
-            p_low = p_low.min(v);
-            p_high = p_high.max(v);
-        }
-        let span = u32::from(p_high.saturating_sub(p_low)).max(1);
-        for y in 0..sh {
-            let src_row = &source.data[y * sw..(y + 1) * sw];
-            let dst_start = ((y as u32 + PAD) * ow + PAD) as usize;
-            let dst_row = &mut out.data[dst_start..dst_start + sw];
-            for (d, &s) in dst_row.iter_mut().zip(src_row.iter()) {
-                let norm = ((u32::from(s.saturating_sub(p_low)) * 255) / span).min(255);
-                *d = if norm < 96 {
-                    ((norm * 40) / 96) as u8
-                } else {
-                    (40 + ((norm - 96) * 215) / (255 - 96)).min(255) as u8
-                };
-            }
-        }
-    } else {
-        for y in 0..sh {
-            let src_row = &source.data[y * sw..(y + 1) * sw];
-            let dst_start = ((y as u32 + PAD) * ow + PAD) as usize;
-            out.data[dst_start..dst_start + sw].copy_from_slice(src_row);
-        }
-    }
 }

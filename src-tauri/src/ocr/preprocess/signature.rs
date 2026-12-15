@@ -1,5 +1,3 @@
-use crate::ocr::engine::OcrLineMetric;
-
 use super::gray::GrayBuffer;
 
 /// Compact downsampled feature representation for two-stage change detection:
@@ -252,65 +250,6 @@ pub struct GridBBox {
     pub gy0: u32,
     pub gx1: u32,
     pub gy1: u32,
-}
-
-/// Maps DBNet recognized line boxes (in padded `ocr_img_size` pixel coordinates, `PAD = 16`)
-/// into `RoiSignature`'s `(grid_w, grid_h)` grid coordinates with a ±1-cell safety margin.
-pub fn lines_to_grid_bbox(
-    lines: &[OcrLineMetric],
-    ocr_img_size: (u32, u32),
-    grid_w: u32,
-    grid_h: u32,
-) -> GridBBox {
-    if grid_w < 4 || grid_h < 4 || lines.is_empty() {
-        return GridBBox {
-            gx0: 0,
-            gy0: 0,
-            gx1: grid_w,
-            gy1: grid_h,
-        };
-    }
-
-    const PAD: f32 = 16.0;
-    let content_w = (ocr_img_size.0.saturating_sub(32)).max(1) as f32;
-    let content_h = (ocr_img_size.1.saturating_sub(32)).max(1) as f32;
-
-    let mut min_x = f32::INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_x = 0.0f32;
-    let mut max_y = 0.0f32;
-
-    for l in lines {
-        min_x = min_x.min(l.x);
-        min_y = min_y.min(l.y);
-        max_x = max_x.max(l.x + l.width.max(1.0));
-        max_y = max_y.max(l.y + l.height.max(1.0));
-    }
-
-    if !min_x.is_finite() || !min_y.is_finite() || max_x <= min_x || max_y <= min_y {
-        return GridBBox {
-            gx0: 0,
-            gy0: 0,
-            gx1: grid_w,
-            gy1: grid_h,
-        };
-    }
-
-    let nx0 = ((min_x - PAD) / content_w).clamp(0.0, 1.0);
-    let ny0 = ((min_y - PAD) / content_h).clamp(0.0, 1.0);
-    let nx1 = ((max_x - PAD) / content_w).clamp(0.0, 1.0);
-    let ny1 = ((max_y - PAD) / content_h).clamp(0.0, 1.0);
-
-    let gx0 = ((nx0 * (grid_w as f32)).floor() as u32)
-        .saturating_sub(1)
-        .min(grid_w - 1);
-    let gy0 = ((ny0 * (grid_h as f32)).floor() as u32)
-        .saturating_sub(1)
-        .min(grid_h - 1);
-    let gx1 = (((nx1 * (grid_w as f32)).ceil() as u32) + 1).clamp((gx0 + 4).min(grid_w), grid_w);
-    let gy1 = (((ny1 * (grid_h as f32)).ceil() as u32) + 1).clamp((gy0 + 3).min(grid_h), grid_h);
-
-    GridBBox { gx0, gy0, gx1, gy1 }
 }
 
 #[derive(Copy, Clone, Debug, Default)]

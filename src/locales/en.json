@@ -771,6 +771,7 @@
     "auto-roi-badge": "Automatically probes keyframes to lock onto subtitle lines on start (or click 'Probe lines' to preview)",
     "cancel-task": "Cancel OCR",
     "cancelled": "OCR cancelled and resources released",
+    "cancelled-retained": "OCR cancelled; retained {n} recognized entries. Close this dialog to import them.",
     "cancelling": "Cancelling and releasing buffers...",
     "current-timestamp": "Current time",
     "empty-result": "No valid subtitles were recognized. Adjust the ROI region, preview position, or OCR language and try again.",

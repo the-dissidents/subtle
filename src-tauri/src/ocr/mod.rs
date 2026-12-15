@@ -208,6 +208,15 @@ pub fn ocr_start_task(
             };
 
             match outcome {
+                Ok(Some((srt, cue_count))) if cancel_flag.load(Ordering::Relaxed) => {
+                    info!(
+                        "ocr: task={} cancelled, retaining cues={} srt_bytes={}",
+                        _guard.task_id,
+                        cue_count,
+                        srt.len()
+                    );
+                    let _ = channel.send(OcrEvent::Cancelled { srt, cue_count });
+                }
                 Ok(Some((srt, cue_count))) => {
                     info!(
                         "ocr: task={} completed cues={} srt_bytes={}",
@@ -219,12 +228,18 @@ pub fn ocr_start_task(
                 }
                 Ok(None) => {
                     info!("ocr: task={} cancelled", _guard.task_id);
-                    let _ = channel.send(OcrEvent::Cancelled {});
+                    let _ = channel.send(OcrEvent::Cancelled {
+                        srt: String::new(),
+                        cue_count: 0,
+                    });
                 }
                 Err(err) => {
                     if cancel_flag.load(Ordering::Relaxed) {
                         info!("ocr: task={} cancelled during error: {err}", _guard.task_id);
-                        let _ = channel.send(OcrEvent::Cancelled {});
+                        let _ = channel.send(OcrEvent::Cancelled {
+                            srt: String::new(),
+                            cue_count: 0,
+                        });
                     } else {
                         warn!("ocr: task={} failed: {err}", _guard.task_id);
                         let _ = channel.send(OcrEvent::Error { message: err });

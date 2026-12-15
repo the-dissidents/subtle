@@ -8,16 +8,9 @@ use subtle_ocr_core::{
     ensure_models, missing_model_count,
 };
 
-use crate::ocr::{
-    postprocess,
-    preprocess::GrayBuffer,
-};
+use crate::ocr::preprocess::GrayBuffer;
 
-use super::quality::{
-    TokenSpan, clean_line_with_token_spans, is_plausible_text_box,
-    needs_dbnet_verification_for_rec_only,
-};
-use super::types::{DetectedTextBox, OcrFrameOutput, OcrLineMetric};
+use super::types::{DetectedTextBox, OcrFrameOutput};
 
 pub(crate) fn resolve_model_cache_dir() -> std::path::PathBuf {
     if let Ok(exe_path) = std::env::current_exe()
@@ -39,61 +32,12 @@ pub(crate) fn resolve_model_cache_dir() -> std::path::PathBuf {
         .join("ocr-models")
 }
 
-/// Pads a single-line crop with replicated border pixels (`clamp-to-edge`) so DBNet sees
-/// sufficient vertical margin around ~48px-tall strips without introducing artificial box edges.
-fn pad_crop_with_replicated_border(src: &image::RgbImage, pad: u32) -> image::RgbImage {
-    let sw = src.width();
-    let sh = src.height();
-    if sw == 0 || sh == 0 || pad == 0 {
-        return src.clone();
-    }
-    let dw = sw + pad * 2;
-    let dh = sh + pad * 2;
-    let mut dst = image::RgbImage::new(dw, dh);
-    let src_raw = src.as_raw();
-    let dst_raw = dst.as_mut();
-    let sw_u = sw as usize;
-    let sh_u = sh as usize;
-    let dw_u = dw as usize;
-    let pad_u = pad as usize;
-
-    for dy in 0..(dh as usize) {
-        let sy = dy.saturating_sub(pad_u).min(sh_u - 1);
-        let src_row = &src_raw[(sy * sw_u * 3)..((sy + 1) * sw_u * 3)];
-        let dst_row = &mut dst_raw[(dy * dw_u * 3)..((dy + 1) * dw_u * 3)];
-
-        let left_px = &src_row[0..3];
-        for x in 0..pad_u {
-            dst_row[(x * 3)..(x * 3 + 3)].copy_from_slice(left_px);
-        }
-
-        dst_row[(pad_u * 3)..((pad_u + sw_u) * 3)].copy_from_slice(src_row);
-
-        let right_px = &src_row[((sw_u - 1) * 3)..(sw_u * 3)];
-        for x in (pad_u + sw_u)..dw_u {
-            dst_row[(x * 3)..(x * 3 + 3)].copy_from_slice(right_px);
-        }
-    }
-    dst
-}
-
-fn convert_spans(tokens: &[subtle_ocr_core::TokenSpan]) -> Vec<TokenSpan> {
-    tokens
-        .iter()
-        .map(|token| TokenSpan {
-            range: token.range.clone(),
-            score: token.score,
-        })
-        .collect()
-}
-
 pub struct OcrSession {
     model_paths: ModelPaths,
     intra_threads: usize,
     full_det: Option<Detector>,
     det_only: Option<Detector>,
     recognizer: Option<Recognizer>,
-    target_lang: String,
     rgb_scratch: image::RgbImage,
 }
 
@@ -134,7 +78,6 @@ impl OcrSession {
             full_det: None,
             det_only: None,
             recognizer: None,
-            target_lang: requested_lang.trim().to_string(),
             rgb_scratch: image::RgbImage::new(1, 1),
         })
     }
@@ -252,94 +195,6 @@ impl OcrSession {
         Ok(out)
     }
 
-    /// Stage 2 (`pipeline`): Batched single-line recognition, guarded by an on-demand DBNet
-    /// textness verification pass ONLY on suspicious outputs.
-    pub fn recognize_line_batch(
-        &mut self,
-        crops: &[image::RgbImage],
-        cancel_flag: &AtomicBool,
-    ) -> Result<Vec<OcrFrameOutput>, String> {
-        if crops.is_empty() || cancel_flag.load(Ordering::Relaxed) {
-            return Ok(vec![OcrFrameOutput::default(); crops.len()]);
-        }
-        let started = Instant::now();
-        let target_lang = self.target_lang.clone();
-        let recognized = {
-            let rec = self.ensure_recognizer()?;
-            rec.recognize(crops)
-                .map_err(|e| format!("批量 ONNX 行识别推理失败：{e}"))?
-        };
-
-        let mut batch_out = vec![OcrFrameOutput::default(); crops.len()];
-        for (idx, (crop, line)) in crops.iter().zip(recognized).enumerate() {
-            if cancel_flag.load(Ordering::Relaxed) {
-                continue;
-            }
-            if line.text.trim().is_empty() || line.score < 0.58 {
-                continue;
-            }
-            let spans = convert_spans(&line.tokens);
-            let (cleaned, refined_score) =
-                clean_line_with_token_spans(&line.text, line.score, Some(&spans));
-            if !is_plausible_text_box(&cleaned, refined_score, 0.85, &target_lang) {
-                continue;
-            }
-            batch_out[idx] = OcrFrameOutput {
-                text: cleaned.clone(),
-                confidence: refined_score.clamp(0.01, 0.999),
-                lines: vec![OcrLineMetric {
-                    text: cleaned,
-                    x: 0.0,
-                    y: 0.0,
-                    width: crop.width() as f32,
-                    height: crop.height() as f32,
-                    word_count: 1,
-                }],
-            };
-        }
-
-        let mut accepted_before_verify = 0usize;
-        for out in &batch_out {
-            if !out.text.is_empty() {
-                accepted_before_verify += 1;
-            }
-        }
-        let mut verified = 0usize;
-        let mut rejected_by_verify = 0usize;
-        for (idx, out) in batch_out.iter_mut().enumerate() {
-            if out.text.is_empty() || cancel_flag.load(Ordering::Relaxed) {
-                continue;
-            }
-            if needs_dbnet_verification_for_rec_only(&out.text, out.confidence) {
-                verified += 1;
-                let padded = pad_crop_with_replicated_border(&crops[idx], 16);
-                let det_boxes = self.detect_boxes_only(&padded, cancel_flag)?;
-                let best_det_score = det_boxes.iter().map(|b| b.score).fold(0.0f32, f32::max);
-                if best_det_score < 0.58
-                    || !is_plausible_text_box(
-                        &out.text,
-                        out.confidence,
-                        best_det_score,
-                        &target_lang,
-                    )
-                {
-                    rejected_by_verify += 1;
-                    *out = OcrFrameOutput::default();
-                }
-            }
-        }
-
-        debug!(
-            "ocr: line batch crops={} recognized={} verified={} rejected_by_verify={} in {:.1} ms",
-            crops.len(),
-            accepted_before_verify,
-            verified,
-            rejected_by_verify,
-            started.elapsed().as_secs_f64() * 1000.0
-        );
-        Ok(batch_out)
-    }
-
     pub fn recognize_gray(
         &mut self,
         buf: &GrayBuffer,
@@ -364,6 +219,9 @@ impl OcrSession {
         res
     }
 
+    /// Minimal full OCR for one image: run DBNet detection, crop detected boxes,
+    /// run the recognition model on each crop, and return trimmed text lines.
+    /// No heuristic filters, token cleanup, row grouping, or verification passes.
     pub fn recognize_rgb(
         &mut self,
         img: &image::RgbImage,
@@ -372,9 +230,7 @@ impl OcrSession {
         if img.width() == 0 || img.height() == 0 || cancel_flag.load(Ordering::Relaxed) {
             return Ok(OcrFrameOutput::default());
         }
-
         let started = Instant::now();
-        let target_lang = self.target_lang.clone();
         let detected = {
             let det = self.ensure_full_det()?;
             det.detect_and_crop(img)
@@ -382,19 +238,16 @@ impl OcrSession {
         };
         if detected.is_empty() || cancel_flag.load(Ordering::Relaxed) {
             debug!(
-                "ocr: full-frame OCR on {}x{} detected 0 lines in {:.1} ms",
+                "ocr: full OCR on {}x{} detected 0 boxes in {:.1} ms",
                 img.width(),
                 img.height(),
                 started.elapsed().as_secs_f64() * 1000.0
             );
             return Ok(OcrFrameOutput::default());
         }
-        let detected_count = detected.len();
 
-        let mut boxes_meta = Vec::with_capacity(detected.len());
         let mut crops = Vec::with_capacity(detected.len());
         for line in detected {
-            boxes_meta.push((line.bbox, line.score));
             crops.push(line.crop);
         }
         let recognized = {
@@ -403,166 +256,42 @@ impl OcrSession {
                 .map_err(|e| format!("ONNX OCR 识别执行失败：{e}"))?
         };
 
-        struct RawBox {
-            text: String,
-            score: f32,
-            has_letters: bool,
-            min_x: f32,
-            min_y: f32,
-            max_x: f32,
-            max_y: f32,
-        }
-
-        let mut boxes: Vec<RawBox> = Vec::with_capacity(recognized.len());
-        for ((bbox, det_score), line) in boxes_meta.into_iter().zip(recognized) {
-            if line.score < 0.54 || det_score < 0.55 {
-                continue;
-            }
-            let spans = convert_spans(&line.tokens);
-            let (cleaned, refined_score) =
-                clean_line_with_token_spans(&line.text, line.score, Some(&spans));
-            if !is_plausible_text_box(&cleaned, refined_score, det_score, &target_lang) {
-                continue;
-            }
-
-            let mut min_x = f32::INFINITY;
-            let mut min_y = f32::INFINITY;
-            let mut max_x = 0.0f32;
-            let mut max_y = 0.0f32;
-            for pt in &bbox.points {
-                min_x = min_x.min(pt[0]);
-                min_y = min_y.min(pt[1]);
-                max_x = max_x.max(pt[0]);
-                max_y = max_y.max(pt[1]);
-            }
-
-            let has_letters = cleaned.chars().any(postprocess::is_true_letter_or_cjk);
-            boxes.push(RawBox {
-                text: cleaned,
-                score: refined_score,
-                has_letters,
-                min_x: if min_x.is_finite() { min_x } else { 0.0 },
-                min_y: if min_y.is_finite() { min_y } else { 0.0 },
-                max_x,
-                max_y,
-            });
-        }
-
-        if boxes.is_empty() {
-            return Ok(OcrFrameOutput::default());
-        }
-
-        if boxes.len() >= 2 {
-            let main_h = boxes
-                .iter()
-                .filter(|b| b.has_letters && b.score >= 0.72)
-                .map(|b| (b.max_y - b.min_y).max(1.0))
-                .fold(0.0f32, f32::max);
-            if main_h >= 12.0 {
-                boxes.retain(|b| {
-                    let bh = (b.max_y - b.min_y).max(1.0);
-                    if bh < main_h * 0.44 && b.score < 0.88 {
-                        return false;
-                    }
-                    if !b.has_letters && b.score < 0.90 {
-                        return false;
-                    }
-                    true
-                });
-            }
-        }
-
-        if boxes.is_empty() {
-            return Ok(OcrFrameOutput::default());
-        }
-
-        boxes.sort_by(|a, b| {
-            let ay = (a.min_y + a.max_y) * 0.5;
-            let by = (b.min_y + b.max_y) * 0.5;
-            ay.total_cmp(&by)
-        });
-
-        let mut grouped_rows: Vec<Vec<RawBox>> = Vec::new();
-        for b in boxes {
-            let cy = (b.min_y + b.max_y) * 0.5;
-            let bh = (b.max_y - b.min_y).max(6.0);
-            if let Some(last_row) = grouped_rows.last_mut() {
-                let ref_b = &last_row[0];
-                let ref_cy = (ref_b.min_y + ref_b.max_y) * 0.5;
-                let ref_h = (ref_b.max_y - ref_b.min_y).max(6.0);
-                if (cy - ref_cy).abs() <= 0.48 * bh.min(ref_h) {
-                    last_row.push(b);
-                    continue;
-                }
-            }
-            grouped_rows.push(vec![b]);
-        }
-
-        let mut lines: Vec<OcrLineMetric> = Vec::with_capacity(grouped_rows.len());
+        let mut texts = Vec::new();
         let mut weighted_conf_sum = 0.0f32;
         let mut total_weight = 0.0f32;
-
-        for mut row in grouped_rows {
-            row.sort_by(|a, b| a.min_x.total_cmp(&b.min_x));
-            let min_x = row.iter().map(|r| r.min_x).fold(f32::INFINITY, f32::min);
-            let min_y = row.iter().map(|r| r.min_y).fold(f32::INFINITY, f32::min);
-            let max_x = row.iter().map(|r| r.max_x).fold(0.0f32, f32::max);
-            let max_y = row.iter().map(|r| r.max_y).fold(0.0f32, f32::max);
-
-            let mut row_text = String::new();
-            for (idx, part) in row.iter().enumerate() {
-                if idx > 0 && !row_text.is_empty() {
-                    row_text.push(' ');
-                }
-                row_text.push_str(&part.text);
-                let w = (part.text.chars().count().max(1)) as f32;
-                weighted_conf_sum += part.score * w;
-                total_weight += w;
+        for rec in recognized {
+            let text = rec.text.trim().to_string();
+            if text.is_empty() {
+                continue;
             }
-
-            let cleaned_row = postprocess::clean_ocr_text(&row_text);
-            if !cleaned_row.is_empty() {
-                lines.push(OcrLineMetric {
-                    text: cleaned_row,
-                    x: min_x,
-                    y: min_y,
-                    width: (max_x - min_x).max(0.0),
-                    height: (max_y - min_y).max(0.0),
-                    word_count: row.len(),
-                });
-            }
+            let weight = text.chars().count().max(1) as f32;
+            weighted_conf_sum += rec.score * weight;
+            total_weight += weight;
+            texts.push(text);
         }
 
-        if lines.is_empty() {
+        if texts.is_empty() {
             return Ok(OcrFrameOutput::default());
         }
-
-        let full_text = lines
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
         let confidence = if total_weight > 0.0 {
             (weighted_conf_sum / total_weight).clamp(0.01, 0.999)
         } else {
             0.0
         };
-
-        let line_count = lines.len();
         debug!(
-            "ocr: full-frame OCR on {}x{} detected={} recognized_lines={} in {:.1} ms",
+            "ocr: full OCR on {}x{} boxes={} nonempty_lines={} in {:.1} ms",
             img.width(),
             img.height(),
-            detected_count,
-            line_count,
+            crops.len(),
+            texts.len(),
             started.elapsed().as_secs_f64() * 1000.0
         );
         Ok(OcrFrameOutput {
-            text: full_text,
+            text: texts.join("\n"),
             confidence,
-            lines,
         })
     }
+
 }
 
 fn provider_override() -> Option<Provider> {

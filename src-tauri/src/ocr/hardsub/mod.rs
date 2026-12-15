@@ -19,14 +19,12 @@ use crate::ocr::{
 
 mod anchors;
 mod fast;
-mod manual;
 mod tracking;
 #[cfg(test)]
 mod tests;
 
 pub(super) use anchors::probe_subtitle_anchors;
 use fast::run_anchor_fast_pipeline;
-use manual::run_manual_roi_pipeline;
 
 /// Normalized `[t_start, t_end]` scan window shared by both hard-subtitle pipelines.
 #[derive(Copy, Clone, Debug)]
@@ -49,11 +47,6 @@ impl ScanWindow {
     }
 }
 
-/// Minimum fraction of downsampled ROI cells exhibiting high-contrast text-stroke gradients
-/// to consider an idle frame potentially containing burned-in subtitle text.
-const MIN_STROKE_DENSITY: f32 = 0.008;
-/// Minimum OCR confidence required to start or continue a hard-subtitle segment.
-const MIN_HARDSUB_CONF: f32 = 0.55;
 /// MAD threshold (`0..255`) for idle-state onset detection.
 const IDLE_MAD_THRESH: f32 = 8.0;
 /// Stroke-mask XOR threshold (`0..1`) for idle-state onset detection.
@@ -69,8 +62,6 @@ const RING_CAP: usize = 48;
 /// Sliding tail slots (~130ms) retained across idle coarse ticks so faint fade-ins beginning just
 /// before a coarse check are never clipped or absorbed into `idle_anchor_sig`.
 const IDLE_OVERLAP_SLOTS: usize = 4;
-/// Maximum number of tightly-trimmed single-line crops processed per batched ONNX recognition call.
-const REC_BATCH_SIZE: usize = 8;
 
 #[derive(Default)]
 struct RoiSlot {
@@ -176,11 +167,11 @@ fn combine_multi_anchor_cues(mut per_anchor: Vec<Vec<FinalSrtCue>>) -> Vec<Final
     clean
 }
 
-/// Top-level entry point for burned-in subtitle extraction:
-/// - When `auto_detect_roi` is enabled (default), automatically probes ~26 keyframes across the
-///   video to lock onto 1–2 tight single-line `OcrAnchor` bands (zero manual ROI selection required)
-///   and runs the DBNet-free batched line recognition pipeline!
-/// - Falls back cleanly to manual ROI scanning if `auto_detect_roi` is disabled or 0 anchors were probed.
+/// Minimal hard-subtitle OCR entry point:
+/// - Optionally uses the existing keyframe anchor probe to find 1–2 subtitle bands.
+/// - If anchor probing is disabled or finds nothing, uses the selected ROI as one anchor.
+/// - Runs the shared anchor/frame-interest tracker, which calls full DBNet + recognition
+///   on the anchor ROI for each frame of interest.
 #[allow(clippy::too_many_arguments)]
 pub fn run_hardsub_ocr(
     path: &Path,
@@ -221,8 +212,8 @@ pub fn run_hardsub_ocr(
         let _ = channel.send(OcrEvent::Notice { message: msg });
     })?;
 
-    if auto_detect_roi {
-        let anchors = if preset_anchors.is_empty() {
+    let mut anchors = if auto_detect_roi {
+        if preset_anchors.is_empty() {
             let _ = channel.send(OcrEvent::Notice {
                 message: "正在抽帧自动探测字幕行范围…".to_string(),
             });
@@ -236,60 +227,47 @@ pub fn run_hardsub_ocr(
             )?
         } else {
             preset_anchors.to_vec()
-        };
-
-        if cancel_flag.load(Ordering::Relaxed) {
-            return Ok(None);
         }
+    } else {
+        Vec::new()
+    };
 
-        if !anchors.is_empty() {
-            info!(
-                "hardsub: anchors locked count={} details={:?}",
-                anchors.len(),
-                anchors
-                    .iter()
-                    .map(|a| (a.x, a.y, a.width, a.height, a.hit_count))
-                    .collect::<Vec<_>>()
-            );
-            let _ = channel.send(OcrEvent::AnchorsDetected {
-                anchors: anchors.clone(),
-            });
-            let _ = channel.send(OcrEvent::Notice {
-                message: format!(
-                    "已自动锁定 {} 条字幕行锚点范围，正在执行免检测高速批量识别…",
-                    anchors.len()
-                ),
-            });
-            let result = run_anchor_fast_pipeline(
-                path,
-                video_stream_index,
-                &anchors,
-                window,
-                sample_fps,
-                high_contrast,
-                similarity_threshold,
-                &mut ocr_session,
-                cancel_flag,
-                channel,
-            )?;
-            info!(
-                "hardsub: fast pipeline finished cues={:?} elapsed={:.2}s",
-                result.as_ref().map(|(_, count)| *count),
-                task_start.elapsed().as_secs_f64()
-            );
-            return Ok(result);
-        }
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
 
-        info!("hardsub: no fixed subtitle anchors found; falling back to manual ROI pipeline");
-        let _ = channel.send(OcrEvent::Notice {
-            message: "预抽帧未检出固定字幕行，自动回退至底部选区扫描模式…".to_string(),
+    if anchors.is_empty() {
+        info!("hardsub: using the selected ROI as the single anchor");
+        anchors.push(OcrAnchor {
+            x: roi.x,
+            y: roi.y,
+            width: roi.width,
+            height: roi.height,
+            hit_count: 0,
         });
     }
 
-    let result = run_manual_roi_pipeline(
+    info!(
+        "hardsub: anchors locked count={} details={:?}",
+        anchors.len(),
+        anchors
+            .iter()
+            .map(|a| (a.x, a.y, a.width, a.height, a.hit_count))
+            .collect::<Vec<_>>()
+    );
+    let _ = channel.send(OcrEvent::AnchorsDetected {
+        anchors: anchors.clone(),
+    });
+    let _ = channel.send(OcrEvent::Notice {
+        message: format!(
+            "已锁定 {} 条字幕行范围，正在逐帧运行检测与识别…",
+            anchors.len()
+        ),
+    });
+    let result = run_anchor_fast_pipeline(
         path,
         video_stream_index,
-        roi,
+        &anchors,
         window,
         sample_fps,
         high_contrast,
@@ -299,10 +277,11 @@ pub fn run_hardsub_ocr(
         channel,
     )?;
     info!(
-        "hardsub: manual ROI pipeline finished cues={:?} elapsed={:.2}s",
+        "hardsub: pipeline finished cues={:?} elapsed={:.2}s",
         result.as_ref().map(|(_, count)| *count),
         task_start.elapsed().as_secs_f64()
     );
     Ok(result)
 }
+
 

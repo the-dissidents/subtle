@@ -6,7 +6,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use ffmpeg::error::EAGAIN;
-use log::{debug, info, warn};
+use log::{info, warn};
 use tauri::ipc::Channel;
 
 use crate::media::{accel, demux, units};
@@ -21,19 +21,36 @@ use crate::ocr::{
 };
 
 use super::{
-    IDLE_MAD_THRESH, IDLE_XOR_THRESH, MAX_UNVERIFIED_SPAN_SEC, MIN_HARDSUB_CONF,
-    MIN_RING_SLOT_INTERVAL_SEC, REC_BATCH_SIZE, RING_CAP, RoiSlot, ScanWindow,
-    combine_multi_anchor_cues,
+    IDLE_MAD_THRESH, IDLE_XOR_THRESH, MAX_UNVERIFIED_SPAN_SEC,
+    MIN_RING_SLOT_INTERVAL_SEC, RING_CAP, RoiSlot, ScanWindow, combine_multi_anchor_cues,
 };
 use super::tracking::{
     locate_compensated_offset, locate_compensated_onset, open_capped_video_decoder,
     retain_idle_ring_overlap,
 };
 
-/// Stage 2 (`pipeline` — SubtitleOCR-style Anchor-Locked Batched Recognition):
-/// Tracks 1–2 tight single-line `OcrAnchor` strips, skips 75% of redundant GPU->CPU frame transfers,
-/// auto-trims horizontal empty margins in 0.02 ms, and feeds up to 8 tight line crops per batched
-/// CoreML / DirectML / CPU recognition call (completely bypassing per-frame 2D DBNet detection!).
+/// Minimal OCR step for one frame of interest: run the full DBNet detector and
+/// recognizer on the anchor ROI crop, with no extra filtering or merging heuristics.
+fn recognize_frame_roi(
+    ocr_session: &mut OcrSession,
+    roi_extractor: &mut RoiExtractor,
+    frame: &ffmpeg::frame::Video,
+    px_roi: (u32, u32, u32, u32),
+    high_contrast: bool,
+    rgb_buf: &mut image::RgbImage,
+    cancel_flag: &AtomicBool,
+) -> Result<Option<String>, String> {
+    roi_extractor.extract_rgb_for_ocr(frame, px_roi, high_contrast, rgb_buf)?;
+    let out = ocr_session.recognize_rgb(rgb_buf, cancel_flag)?;
+    let text = out.text.trim().to_string();
+    Ok((!text.is_empty()).then_some(text))
+}
+
+/// Minimal anchor-locked pipeline:
+/// Keeps the existing frame-interest tracking and timing logic (coarse sampling, signature
+/// change detection, ring-buffer onset/offset search), but replaces the specialized line-crop
+/// pipeline with one simple operation: on each new/continuing segment trigger, run full
+/// DBNet detection + CTC recognition on the anchor ROI crop of that frame.
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_anchor_fast_pipeline(
@@ -91,7 +108,6 @@ pub(super) fn run_anchor_fast_pipeline(
         start: f64,
         end: f64,
         text: Option<String>,
-        confidence: f32,
     }
 
     struct ActiveLineState {
@@ -148,9 +164,8 @@ pub(super) fn run_anchor_fast_pipeline(
 
     let mut roi_extractor = RoiExtractor::new();
     let mut segments: Vec<CandidateSeg> = Vec::new();
-    let mut batch_seg_ids: Vec<usize> = Vec::with_capacity(REC_BATCH_SIZE);
-    let mut batch_crops: Vec<image::RgbImage> = Vec::with_capacity(REC_BATCH_SIZE);
     let mut recognized_valid_slices = 0usize;
+    let mut ocr_rgb_buf = image::RgbImage::new(1, 1);
 
     let mut last_buffered_time = f64::NEG_INFINITY;
     let mut last_coarse_time = f64::NEG_INFINITY;
@@ -162,39 +177,6 @@ pub(super) fn run_anchor_fast_pipeline(
     let mut sw_frame = ffmpeg::frame::Video::empty();
     let pipeline_start = Instant::now();
     let mut last_report = Instant::now();
-    let mut last_batch_flush = Instant::now();
-
-    let flush_batch = |ocr_session: &mut OcrSession,
-                       batch_seg_ids: &mut Vec<usize>,
-                       batch_crops: &mut Vec<image::RgbImage>,
-                       segments: &mut [CandidateSeg],
-                       recognized_valid_slices: &mut usize,
-                       last_batch_flush: &mut Instant|
-     -> Result<(), String> {
-        if batch_crops.is_empty() {
-            return Ok(());
-        }
-        let batch_len = batch_crops.len();
-        let before = *recognized_valid_slices;
-        let results = ocr_session.recognize_line_batch(batch_crops, cancel_flag)?;
-        for (&seg_id, out) in batch_seg_ids.iter().zip(results) {
-            if postprocess::is_meaningful_subtitle(&out.text, out.confidence, MIN_HARDSUB_CONF) {
-                segments[seg_id].text = Some(out.text);
-                segments[seg_id].confidence = out.confidence;
-                *recognized_valid_slices += 1;
-            }
-        }
-        debug!(
-            "hardsub: recognition batch crops={} accepted={} total_valid={}",
-            batch_len,
-            *recognized_valid_slices - before,
-            *recognized_valid_slices
-        );
-        batch_seg_ids.clear();
-        batch_crops.clear();
-        *last_batch_flush = Instant::now();
-        Ok(())
-    };
 
     let mut step_frame = |decoded_raw: &ffmpeg::frame::Video,
                           pkt_pos: isize|
@@ -270,28 +252,32 @@ pub(super) fn run_anchor_fast_pipeline(
         for (a_idx, tr) in trackers.iter_mut().enumerate() {
             let curr_idx = tr.ring_len - 1;
             let curr_sig = tr.ring[curr_idx].ensure_signature().clone();
-            let (rx, ry, rw, rh) = tr.px_roi;
+            let (_, _, rw, rh) = tr.px_roi;
             let trimmed = trim_anchor_line_horizontal_span(&curr_sig, rw, rh);
 
             if !tr.has_anchor {
                 tr.has_anchor = true;
-                if let Some((tx, tw, bbox)) = trimmed {
-                    let crop = roi_extractor.extract_line_crop_rgb(
+                if let Some((_tx, _tw, bbox)) = trimmed {
+                    let text = recognize_frame_roi(
+                        ocr_session,
+                        &mut roi_extractor,
                         frame,
-                        (rx + tx, ry, tw, rh),
+                        tr.px_roi,
                         high_contrast,
+                        &mut ocr_rgb_buf,
+                        cancel_flag.as_ref(),
                     )?;
+                    if text.is_some() {
+                        recognized_valid_slices += 1;
+                    }
                     let dur = (coarse_interval * 0.5).min(0.20);
                     let seg_id = segments.len();
                     segments.push(CandidateSeg {
                         anchor_idx: a_idx,
                         start: frame_time,
                         end: frame_time + dur,
-                        text: None,
-                        confidence: 0.0,
+                        text,
                     });
-                    batch_seg_ids.push(seg_id);
-                    batch_crops.push(crop);
                     tr.last_active_time = frame_time;
                     tr.active = Some(ActiveLineState {
                         seg_id,
@@ -330,22 +316,26 @@ pub(super) fn run_anchor_fast_pipeline(
                     segments[prev_act.seg_id].end = slice_end;
                     tr.prev_seg_end = slice_end;
 
-                    if let Some((tx, tw, new_bbox)) = trimmed {
-                        let crop = roi_extractor.extract_line_crop_rgb(
+                    if let Some((_tx, _tw, new_bbox)) = trimmed {
+                        let text = recognize_frame_roi(
+                            ocr_session,
+                            &mut roi_extractor,
                             frame,
-                            (rx + tx, ry, tw, rh),
+                            tr.px_roi,
                             high_contrast,
+                            &mut ocr_rgb_buf,
+                            cancel_flag.as_ref(),
                         )?;
+                        if text.is_some() {
+                            recognized_valid_slices += 1;
+                        }
                         let seg_id = segments.len();
                         segments.push(CandidateSeg {
                             anchor_idx: a_idx,
                             start: frame_time,
                             end: frame_time + 0.04,
-                            text: None,
-                            confidence: 0.0,
+                            text,
                         });
-                        batch_seg_ids.push(seg_id);
-                        batch_crops.push(crop);
                         tr.last_active_time = frame_time;
                         tr.active = Some(ActiveLineState {
                             seg_id,
@@ -375,7 +365,7 @@ pub(super) fn run_anchor_fast_pipeline(
                     segments[prev_act.seg_id].end = off_time;
                     tr.prev_seg_end = off_time;
 
-                    if let Some((tx, tw, new_bbox)) = trimmed {
+                    if let Some((_tx, _tw, new_bbox)) = trimmed {
                         let onset_time = if off_idx + 1 < tr.ring_len {
                             let post_off_idle = tr.ring[off_idx].ensure_signature().clone();
                             let post_off_idle_t = tr.ring[off_idx].time;
@@ -393,21 +383,25 @@ pub(super) fn run_anchor_fast_pipeline(
                             off_time
                         };
 
-                        let crop = roi_extractor.extract_line_crop_rgb(
+                        let text = recognize_frame_roi(
+                            ocr_session,
+                            &mut roi_extractor,
                             frame,
-                            (rx + tx, ry, tw, rh),
+                            tr.px_roi,
                             high_contrast,
+                            &mut ocr_rgb_buf,
+                            cancel_flag.as_ref(),
                         )?;
+                        if text.is_some() {
+                            recognized_valid_slices += 1;
+                        }
                         let seg_id = segments.len();
                         segments.push(CandidateSeg {
                             anchor_idx: a_idx,
                             start: onset_time,
                             end: frame_time.max(onset_time + 0.04),
-                            text: None,
-                            confidence: 0.0,
+                            text,
                         });
-                        batch_seg_ids.push(seg_id);
-                        batch_crops.push(crop);
                         tr.last_active_time = frame_time;
                         tr.active = Some(ActiveLineState {
                             seg_id,
@@ -440,7 +434,7 @@ pub(super) fn run_anchor_fast_pipeline(
                         frame_time,
                     );
                 } else {
-                    let (tx, tw, new_bbox) = trimmed.unwrap();
+                    let (_tx, _tw, new_bbox) = trimmed.unwrap();
                     let min_start = tr.prev_seg_end.max(window.t_start);
                     let (_, onset_time) = locate_compensated_onset(
                         &mut tr.ring,
@@ -451,21 +445,25 @@ pub(super) fn run_anchor_fast_pipeline(
                         live_frame_dur,
                         min_start,
                     );
-                    let crop = roi_extractor.extract_line_crop_rgb(
+                    let text = recognize_frame_roi(
+                        ocr_session,
+                        &mut roi_extractor,
                         frame,
-                        (rx + tx, ry, tw, rh),
+                        tr.px_roi,
                         high_contrast,
+                        &mut ocr_rgb_buf,
+                        cancel_flag.as_ref(),
                     )?;
+                    if text.is_some() {
+                        recognized_valid_slices += 1;
+                    }
                     let seg_id = segments.len();
                     segments.push(CandidateSeg {
                         anchor_idx: a_idx,
                         start: onset_time,
                         end: frame_time.max(onset_time + 0.04),
-                        text: None,
-                        confidence: 0.0,
+                        text,
                     });
-                    batch_seg_ids.push(seg_id);
-                    batch_crops.push(crop);
                     tr.last_active_time = frame_time;
                     tr.active = Some(ActiveLineState {
                         seg_id,
@@ -477,19 +475,6 @@ pub(super) fn run_anchor_fast_pipeline(
                     tr.ring_len = 0;
                 }
             }
-        }
-
-        if batch_crops.len() >= REC_BATCH_SIZE
-            || (!batch_crops.is_empty() && last_batch_flush.elapsed() >= Duration::from_millis(450))
-        {
-            flush_batch(
-                ocr_session,
-                &mut batch_seg_ids,
-                &mut batch_crops,
-                &mut segments,
-                &mut recognized_valid_slices,
-                &mut last_batch_flush,
-            )?;
         }
 
         if last_report.elapsed() >= Duration::from_millis(100) {
@@ -514,9 +499,11 @@ pub(super) fn run_anchor_fast_pipeline(
         Ok(true)
     };
 
-    while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
+    let mut cancelled = false;
+    'scan: while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
         if cancel_flag.load(Ordering::Relaxed) {
-            return Ok(None);
+            cancelled = true;
+            break;
         }
         if hit_end.get() {
             break;
@@ -531,7 +518,8 @@ pub(super) fn run_anchor_fast_pipeline(
         }
         while video_dec.receive_frame(&mut decoded_frame).is_ok() {
             if !step_frame(&decoded_frame, pkt_pos)? {
-                return Ok(None);
+                cancelled = true;
+                break 'scan;
             }
             if hit_end.get() {
                 break;
@@ -539,10 +527,12 @@ pub(super) fn run_anchor_fast_pipeline(
         }
     }
 
-    let _ = video_dec.send_eof();
-    while !hit_end.get() && video_dec.receive_frame(&mut decoded_frame).is_ok() {
-        if !step_frame(&decoded_frame, -1)? {
-            return Ok(None);
+    if !cancelled {
+        let _ = video_dec.send_eof();
+        while !hit_end.get() && video_dec.receive_frame(&mut decoded_frame).is_ok() {
+            if !step_frame(&decoded_frame, -1)? {
+                break;
+            }
         }
     }
 
@@ -554,19 +544,6 @@ pub(super) fn run_anchor_fast_pipeline(
         }
     }
 
-    flush_batch(
-        ocr_session,
-        &mut batch_seg_ids,
-        &mut batch_crops,
-        &mut segments,
-        &mut recognized_valid_slices,
-        &mut last_batch_flush,
-    )?;
-
-    if cancel_flag.load(Ordering::Relaxed) {
-        return Ok(None);
-    }
-
     let total_segments = segments.len();
     let mut per_anchor_raw: Vec<Vec<RawOcrCue>> = vec![Vec::new(); anchors.len()];
     for seg in segments {
@@ -575,15 +552,13 @@ pub(super) fn run_anchor_fast_pipeline(
                 start: seg.start,
                 end: seg.end,
                 text,
-                confidence: seg.confidence,
-                lines: Vec::new(),
             });
         }
     }
 
     let per_anchor_final: Vec<Vec<FinalSrtCue>> = per_anchor_raw
         .into_iter()
-        .map(|raw| postprocess::merge_and_filter_cues(raw, similarity_threshold, 0.16, 0.38, false))
+        .map(postprocess::merge_and_filter_cues_minimal)
         .collect();
 
     let per_anchor_counts: Vec<usize> = per_anchor_final.iter().map(Vec::len).collect();

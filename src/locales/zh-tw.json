@@ -771,6 +771,7 @@
     "auto-roi-badge": "啟動後自動抽幀鎖定字幕行範圍（也可點擊右上角「預偵測範圍」提前查看）",
     "cancel-task": "取消辨識 (Cancel)",
     "cancelled": "已取消辨識並釋放快取資源",
+    "cancelled-retained": "已取消辨識，已保留 {n} 條已辨識字幕。關閉此對話框即可匯入。",
     "cancelling": "正在取消並清理資源…",
     "current-timestamp": "目前時間",
     "empty-result": "未辨識到有效字幕，請調整辨識區域（ROI）、取樣時間或語言設定後重試。",

@@ -107,7 +107,7 @@ pub fn run_vobsub_ocr(
 
     while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
         if cancel_flag.load(Ordering::Relaxed) {
-            return Ok(None);
+            break;
         }
 
         if last_report.elapsed() >= Duration::from_millis(90) {
@@ -274,20 +274,19 @@ pub fn run_vobsub_ocr(
         }
 
         if cancel_flag.load(Ordering::Relaxed) {
-            return Ok(None);
+            break;
         }
 
         let ocr_started = Instant::now();
         let ocr_out = ocr_session.recognize_gray(&prepared_buf, cancel_flag)?;
-        let meaningful =
-            postprocess::is_meaningful_subtitle(&ocr_out.text, ocr_out.confidence, 0.52);
+        let meaningful = !ocr_out.text.trim().is_empty();
         debug!(
             "vobsub: SPU {:.3}..{:.3}s bitmap={}x{} lines={} confidence={:.2} meaningful={} ocr={:.1}ms",
             start_sec,
             end_sec,
             prepared_buf.width,
             prepared_buf.height,
-            ocr_out.lines.len(),
+            ocr_out.text.chars().count(),
             ocr_out.confidence,
             meaningful,
             ocr_started.elapsed().as_secs_f64() * 1000.0
@@ -309,50 +308,11 @@ pub fn run_vobsub_ocr(
         }
         let start_sec = clamped_start;
 
-        // Unify consecutive identical/fade/karaoke VobSub packets in-stream so live cue count
-        // reflects actual consolidated subtitle lines rather than raw SPU animation packets!
-        if let Some(prev) = raw_cues.last_mut() {
-            let gap = start_sec - prev.end;
-            if gap <= 0.45
-                && postprocess::are_same_subtitle_cue(
-                    &prev.text,
-                    prev.end - prev.start,
-                    &ocr_out.text,
-                    end_sec - start_sec,
-                    gap,
-                    similarity_threshold,
-                )
-            {
-                let prev_score = postprocess::candidate_quality_score(
-                    &prev.text,
-                    prev.confidence,
-                    prev.end - prev.start,
-                );
-                let new_score = postprocess::candidate_quality_score(
-                    &ocr_out.text,
-                    ocr_out.confidence,
-                    end_sec - start_sec,
-                );
-                prev.end = prev.end.max(end_sec);
-                if new_score > prev_score {
-                    prev.text = ocr_out.text;
-                    prev.confidence = ocr_out.confidence;
-                    prev.lines = ocr_out.lines;
-                }
-                if is_open_ended {
-                    open_ended_cue_idx = Some(raw_cues.len() - 1);
-                }
-                continue;
-            }
-        }
-
         let idx = raw_cues.len();
         raw_cues.push(RawOcrCue {
             start: start_sec,
             end: end_sec,
             text: ocr_out.text,
-            confidence: ocr_out.confidence,
-            lines: ocr_out.lines,
         });
 
         if is_open_ended {
@@ -389,13 +349,9 @@ pub fn run_vobsub_ocr(
 
     raw_cues.retain(|c| c.end > t_start + 0.03);
 
-    if cancel_flag.load(Ordering::Relaxed) {
-        return Ok(None);
-    }
-
     let raw_cue_count = raw_cues.len();
-    let (srt, count) =
-        postprocess::finalize_cues_to_srt(raw_cues, similarity_threshold, 0.08, 0.42, false);
+    let _ = similarity_threshold;
+    let (srt, count) = postprocess::finalize_cues_to_srt_minimal(raw_cues);
     info!(
         "vobsub: finished raw_cues={} final_cues={} elapsed={:.2}s",
         raw_cue_count,

@@ -127,7 +127,7 @@ pub enum OcrEvent {
     #[serde(rename_all = "camelCase")]
     Completed { srt: String, cue_count: usize },
     #[serde(rename_all = "camelCase")]
-    Cancelled {},
+    Cancelled { srt: String, cue_count: usize },
     #[serde(rename_all = "camelCase")]
     Error { message: String },
 }

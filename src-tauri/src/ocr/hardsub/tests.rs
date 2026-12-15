@@ -1,8 +1,7 @@
 use super::anchors::*;
 use super::tracking::*;
 use super::*;
-use crate::ocr::engine::OcrLineMetric;
-use crate::ocr::preprocess::{GrayBuffer, compute_signature, lines_to_grid_bbox};
+use crate::ocr::preprocess::{GrayBuffer, GridBBox, compute_signature};
 use crate::ocr::resolve_time_range;
 
 fn make_textured_slot(time: f64, with_short_sub: bool) -> RoiSlot {
@@ -43,19 +42,12 @@ fn binary_search_pinpoints_exact_millisecond_onset_and_offset_even_on_textured_b
 
     let mut confirmed_sig = RoiSignature::default();
     compute_signature(&make_textured_slot(1.960, true).gray, &mut confirmed_sig);
-    let bbox = lines_to_grid_bbox(
-        &[OcrLineMetric {
-            text: "我知道".to_string(),
-            x: 132.0 + 16.0,
-            y: 36.0 + 16.0,
-            width: 56.0,
-            height: 26.0,
-            word_count: 1,
-        }],
-        (352, 128),
-        confirmed_sig.grid_w,
-        confirmed_sig.grid_h,
-    );
+    let bbox = GridBBox {
+        gx0: 65,
+        gy0: 17,
+        gx1: 95,
+        gy1: 32,
+    };
 
     let onset_idx =
         binary_search_idle_onset_slot(&mut onset_slots, 10, &idle_anchor, Some(bbox));
@@ -107,19 +99,12 @@ fn onset_delay_compensation_eliminates_sampling_and_fade_lag_without_leaking_to_
 
     let mut full_sig = RoiSignature::default();
     compute_signature(&make_moving_bg_fade_slot(0.0, 0, 1.0).gray, &mut full_sig);
-    let bbox = lines_to_grid_bbox(
-        &[OcrLineMetric {
-            text: "我知道".to_string(),
-            x: 132.0 + 16.0,
-            y: 36.0 + 16.0,
-            width: 56.0,
-            height: 26.0,
-            word_count: 1,
-        }],
-        (352, 128),
-        full_sig.grid_w,
-        full_sig.grid_h,
-    );
+    let bbox = GridBBox {
+        gx0: 65,
+        gy0: 17,
+        gx1: 95,
+        gy1: 32,
+    };
 
     let mut idle_anchor = RoiSignature::default();
     compute_signature(

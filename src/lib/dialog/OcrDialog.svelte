@@ -154,6 +154,7 @@ let noticeMessage = $state<string>('');
 let errorMessage = $state<string>('');
 
 let completedSubs: Subtitles | null = null;
+let cancelWaiter: (() => void) | null = null;
 
 // Coalesced single-flight preview loader so scrubbing slider never queues excess backend calls.
 let previewFetchBusy = false;
@@ -429,17 +430,37 @@ async function startOcr() {
           case 'notice':
             noticeMessage = ev.data.message;
             break;
-          case 'cancelled':
+          case 'cancelled': {
             isRunning = false;
             isCancelling = false;
             activeTaskId = null;
-            noticeMessage = $_('ocrdialog.cancelled');
+            if (ev.data.cueCount > 0) {
+              recognizedCount = ev.data.cueCount;
+            }
+            const parsed = parseOcrSrtToSubtitles(ev.data.srt);
+            if (parsed && parsed.entries.length > 0) {
+              completedSubs = parsed;
+              noticeMessage = $_('ocrdialog.cancelled-retained', {
+                values: { n: parsed.entries.length },
+              });
+            } else {
+              noticeMessage = $_('ocrdialog.cancelled');
+            }
+            const waiter = cancelWaiter;
+            cancelWaiter = null;
+            waiter?.();
             break;
+          }
           case 'error':
             isRunning = false;
             isCancelling = false;
             activeTaskId = null;
             errorMessage = ev.data.message;
+            {
+              const waiter = cancelWaiter;
+              cancelWaiter = null;
+              waiter?.();
+            }
             break;
           case 'completed': {
             progressRatio = 1;
@@ -504,8 +525,21 @@ onMount(async () => {
   await inner.showModal!();
 
   if (activeTaskId !== null) {
-    await MAPI.ocrCancelTask(activeTaskId);
-    activeTaskId = null;
+    const pendingTaskId = activeTaskId;
+    const waitForCancelled = new Promise<void>((resolve) => {
+      cancelWaiter = resolve;
+    });
+    try {
+      await MAPI.ocrCancelTask(pendingTaskId);
+      await Promise.race([
+        waitForCancelled,
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    } catch {
+      // ignore cancellation failure and close with whatever result is available
+    }
+    if (activeTaskId === pendingTaskId) activeTaskId = null;
+    cancelWaiter = null;
   }
   close(completedSubs);
 });

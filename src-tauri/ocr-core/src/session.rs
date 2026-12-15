@@ -55,15 +55,9 @@ fn environment() -> Result<Environment> {
 pub(crate) fn build_session(model_path: &Path, options: SessionOptions) -> Result<Session> {
     let env = environment()?;
     let use_hardware = options.provider == Provider::Auto;
-    let provider = if use_hardware {
-        hardware_provider_name()
-    } else {
-        "CPU"
-    };
     info!(
-        "ocr-core: loading ONNX model {} (provider={}, intra_threads={}, inter_threads={})",
+        "ocr-core: loading ONNX model {} (intra_threads={}, inter_threads={})",
         model_path.display(),
-        provider,
         options.intra_threads,
         options.inter_threads
     );
@@ -71,17 +65,15 @@ pub(crate) fn build_session(model_path: &Path, options: SessionOptions) -> Resul
     match build_session_inner(&env, model_path, options, use_hardware) {
         Ok(session) => {
             info!(
-                "ocr-core: loaded {} with {} in {:.1} ms",
+                "ocr-core: loaded {} in {:.1} ms",
                 model_path.display(),
-                provider,
                 started.elapsed().as_secs_f64() * 1000.0
             );
             Ok(session)
         }
         Err(first_error) if use_hardware => {
             warn!(
-                "ocr-core: provider {} failed to load {} ({first_error:#}); falling back to CPU",
-                provider,
+                "ocr-core: provider failed to load {} ({first_error:#}); falling back to CPU",
                 model_path.display()
             );
             let fallback_started = Instant::now();
@@ -102,21 +94,6 @@ pub(crate) fn build_session(model_path: &Path, options: SessionOptions) -> Resul
         Err(error) => Err(error)
             .with_context(|| format!("failed to load ONNX model {}", model_path.display())),
     }
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn hardware_provider_name() -> &'static str {
-    "CoreML"
-}
-
-#[cfg(windows)]
-fn hardware_provider_name() -> &'static str {
-    "DirectML"
-}
-
-#[cfg(not(any(all(target_os = "macos", target_arch = "aarch64"), windows)))]
-fn hardware_provider_name() -> &'static str {
-    "CPU"
 }
 
 fn build_session_inner(
