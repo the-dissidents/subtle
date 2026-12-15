@@ -1,5 +1,8 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use log::{debug, info};
 
 use crate::media::{demux, units, video};
 use crate::ocr::{
@@ -279,6 +282,7 @@ pub fn probe_subtitle_anchors(
     if fw == 0 || fh == 0 {
         return Err("视频帧尺寸无效 (0x0)".to_string());
     }
+    let probe_started = Instant::now();
 
     let duration = demuxer.duration().0.max(0.0);
     let (range_start, range_end_opt) = resolve_time_range(duration, start_time, end_time)?;
@@ -309,6 +313,17 @@ pub fn probe_subtitle_anchors(
         height: 0.52,
     };
     let px_search = compute_pixel_roi(fw, fh, &search_roi);
+    info!(
+        "hardsub: anchor probe start path={} video_stream={} frame={}x{} range={:.2}..{:.2} probes={} search_roi={:?}",
+        path.display(),
+        video_stream_index,
+        fw,
+        fh,
+        t_start,
+        t_end,
+        num_probes,
+        px_search
+    );
 
     let mut extractor = RoiExtractor::new();
     let mut probe_rgb = image::RgbImage::new(1, 1);
@@ -369,6 +384,13 @@ pub fn probe_subtitle_anchors(
         extractor.extract_rgb_for_ocr(&vf.decoded, px_search, false, &mut probe_rgb)?;
         let det_boxes = ocr_session.detect_boxes_only(&probe_rgb, cancel_flag)?;
         actual_frames += 1;
+        debug!(
+            "hardsub: probe frame {}/{} time={:.3}s boxes={}",
+            p_idx + 1,
+            num_probes,
+            grab_t,
+            det_boxes.len()
+        );
 
         const PAD: f32 = 16.0;
         let content_w = (probe_rgb.width().saturating_sub(32)).max(1) as f32;
@@ -390,5 +412,14 @@ pub fn probe_subtitle_anchors(
         }
     }
 
-    Ok(cluster_boxes_into_anchors(&all_boxes, actual_frames))
+    let anchors = cluster_boxes_into_anchors(&all_boxes, actual_frames);
+    info!(
+        "hardsub: anchor probe finished frames={}/{} boxes={} anchors={} elapsed={:.2}s",
+        actual_frames,
+        num_probes,
+        all_boxes.len(),
+        anchors.len(),
+        probe_started.elapsed().as_secs_f64()
+    );
+    Ok(anchors)
 }

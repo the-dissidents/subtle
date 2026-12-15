@@ -1,5 +1,5 @@
 use ffmpeg::{codec, decoder};
-use log::debug;
+use log::info;
 
 use crate::media::{accel, demux};
 use crate::ocr::preprocess::{
@@ -422,13 +422,14 @@ pub(super) fn open_capped_video_decoder(
         .video()
         .map_err(|e| format!("打开视频解码器失败：{e}"))?;
 
-    debug!(
-        "hardsub::open_capped_video_decoder: stream={}, size={}x{}, threads={}, hwaccel={}",
+    info!(
+        "hardsub: opened video decoder stream={} size={}x{} threads={} hwaccel={} fps={:.3}",
         stream_info.index(),
         video_dec.width(),
         video_dec.height(),
         capped_threads,
-        hw_accel.is_some()
+        hw_accel.is_some(),
+        1.0 / nominal_frame_dur.max(0.001)
     );
 
     Ok((stream_info, video_dec, hw_accel, nominal_frame_dur))

@@ -33,6 +33,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+use log::{info, warn};
 use tauri::ipc::Channel;
 use tauri::{State, ipc};
 
@@ -85,6 +87,9 @@ pub async fn ocr_detect_anchors(
     start_time: Option<f64>,
     end_time: Option<f64>,
 ) -> Result<Vec<OcrAnchor>, String> {
+    info!(
+        "ocr: detect_anchors request path={path} video_stream={video_id} lang={language} range={start_time:?}..{end_time:?}"
+    );
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = AtomicBool::new(false);
         let mut session = engine::OcrSession::create(&language, |_| {})?;
@@ -115,7 +120,10 @@ pub async fn ocr_detect_anchors(
 
 #[tauri::command]
 pub fn ocr_cancel_task(task_id: u32, state: State<'_, Arc<Mutex<OcrTaskRegistry>>>) -> bool {
-    state.lock().is_ok_and(|mut reg| reg.cancel(task_id))
+    let cancelled = state.lock().is_ok_and(|mut reg| reg.cancel(task_id));
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    info!("ocr: cancel request task={task_id} cancelled={cancelled}");
+    cancelled
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
@@ -125,6 +133,21 @@ pub fn ocr_start_task(
     state: State<'_, Arc<Mutex<OcrTaskRegistry>>>,
     channel: Channel<OcrEvent>,
 ) -> Result<(), String> {
+    info!(
+        "ocr: start task={} path={} lang={} similarity={:.2} range={:?}..{:?} source={}",
+        config.task_id,
+        config.path,
+        config.language,
+        config.similarity_threshold,
+        config.start_time,
+        config.end_time,
+        match &config.source {
+            OcrSourceConfig::VobSub { subtitle_stream_index } => format!("vobsub[{subtitle_stream_index}]"),
+            OcrSourceConfig::HardSub { auto_detect_roi, anchors, .. } => {
+                format!("hardsub(auto_anchor={auto_detect_roi}, preset_anchors={})", anchors.len())
+            }
+        }
+    );
     let registry = Arc::clone(&state);
     let cancel_flag = registry
         .lock()
@@ -186,15 +209,24 @@ pub fn ocr_start_task(
 
             match outcome {
                 Ok(Some((srt, cue_count))) => {
+                    info!(
+                        "ocr: task={} completed cues={} srt_bytes={}",
+                        _guard.task_id,
+                        cue_count,
+                        srt.len()
+                    );
                     let _ = channel.send(OcrEvent::Completed { srt, cue_count });
                 }
                 Ok(None) => {
+                    info!("ocr: task={} cancelled", _guard.task_id);
                     let _ = channel.send(OcrEvent::Cancelled {});
                 }
                 Err(err) => {
                     if cancel_flag.load(Ordering::Relaxed) {
+                        info!("ocr: task={} cancelled during error: {err}", _guard.task_id);
                         let _ = channel.send(OcrEvent::Cancelled {});
                     } else {
+                        warn!("ocr: task={} failed: {err}", _guard.task_id);
                         let _ = channel.send(OcrEvent::Error { message: err });
                     }
                 }

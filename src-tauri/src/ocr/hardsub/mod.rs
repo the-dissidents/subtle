@@ -3,6 +3,9 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Instant;
+
+use log::info;
 use tauri::ipc::Channel;
 
 use crate::media::demux;
@@ -199,6 +202,20 @@ pub fn run_hardsub_ocr(
         .map_err(|e| format!("无法打开媒体文件：{e}"))?;
     let (t_start, t_end) = resolve_time_range(total_duration, start_time, end_time)?;
     let window = ScanWindow { t_start, t_end };
+    let task_start = Instant::now();
+    info!(
+        "hardsub: starting OCR path={} video_stream={} range={:.2}..{} auto_anchor={} preset_anchors={} sample_fps={:.2} high_contrast={} lang={} similarity={:.2}",
+        path.display(),
+        video_stream_index,
+        t_start,
+        t_end.map_or_else(|| "end".to_string(), |end| format!("{end:.2}")),
+        auto_detect_roi,
+        preset_anchors.len(),
+        sample_fps,
+        high_contrast,
+        language,
+        similarity_threshold
+    );
 
     let mut ocr_session = OcrSession::create(language, |msg| {
         let _ = channel.send(OcrEvent::Notice { message: msg });
@@ -226,6 +243,14 @@ pub fn run_hardsub_ocr(
         }
 
         if !anchors.is_empty() {
+            info!(
+                "hardsub: anchors locked count={} details={:?}",
+                anchors.len(),
+                anchors
+                    .iter()
+                    .map(|a| (a.x, a.y, a.width, a.height, a.hit_count))
+                    .collect::<Vec<_>>()
+            );
             let _ = channel.send(OcrEvent::AnchorsDetected {
                 anchors: anchors.clone(),
             });
@@ -235,7 +260,7 @@ pub fn run_hardsub_ocr(
                     anchors.len()
                 ),
             });
-            return run_anchor_fast_pipeline(
+            let result = run_anchor_fast_pipeline(
                 path,
                 video_stream_index,
                 &anchors,
@@ -246,15 +271,22 @@ pub fn run_hardsub_ocr(
                 &mut ocr_session,
                 cancel_flag,
                 channel,
+            )?;
+            info!(
+                "hardsub: fast pipeline finished cues={:?} elapsed={:.2}s",
+                result.as_ref().map(|(_, count)| *count),
+                task_start.elapsed().as_secs_f64()
             );
+            return Ok(result);
         }
 
+        info!("hardsub: no fixed subtitle anchors found; falling back to manual ROI pipeline");
         let _ = channel.send(OcrEvent::Notice {
             message: "预抽帧未检出固定字幕行，自动回退至底部选区扫描模式…".to_string(),
         });
     }
 
-    run_manual_roi_pipeline(
+    let result = run_manual_roi_pipeline(
         path,
         video_stream_index,
         roi,
@@ -265,6 +297,12 @@ pub fn run_hardsub_ocr(
         &mut ocr_session,
         cancel_flag,
         channel,
-    )
+    )?;
+    info!(
+        "hardsub: manual ROI pipeline finished cues={:?} elapsed={:.2}s",
+        result.as_ref().map(|(_, count)| *count),
+        task_start.elapsed().as_secs_f64()
+    );
+    Ok(result)
 }
 

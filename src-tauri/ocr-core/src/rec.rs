@@ -1,7 +1,8 @@
-use std::{fs, ops::Range, path::Path};
+use std::{fs, ops::Range, path::Path, time::Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use image::RgbImage;
+use log::{debug, info};
 use ndarray::{Array4, Ix3, s};
 use ort::{session::Session, value::TensorRef};
 
@@ -65,6 +66,14 @@ impl Recognizer {
     ) -> Result<Self> {
         let characters = read_dictionary(&paths.dict)?;
         let session = build_session(&paths.rec, session)?;
+        info!(
+            "ocr-core: recognizer ready (dict_entries={}, batch_size={}, buckets={}..{}, quantized={})",
+            characters.len(),
+            config.batch_size,
+            config.min_bucket_width,
+            config.max_bucket_width,
+            config.quantize_width_buckets
+        );
         Ok(Self {
             session,
             characters,
@@ -91,8 +100,12 @@ impl Recognizer {
 
         let mut outputs = vec![RecognizedLine::default(); crops.len()];
         let batch_size = self.config.batch_size.max(1);
+        let total_started = Instant::now();
+        let mut batches = 0usize;
 
         for chunk in order.chunks(batch_size) {
+            batches += 1;
+            let batch_started = Instant::now();
             let max_scaled_w = chunk
                 .iter()
                 .map(|&idx| scaled_width(&crops[idx]))
@@ -132,8 +145,20 @@ impl Recognizer {
             for (bi, &crop_idx) in chunk.iter().enumerate() {
                 outputs[crop_idx] = decode_ctc(&view.slice(s![bi, .., ..]), &self.characters);
             }
+            debug!(
+                "ocr-core: rec batch {batches} crops={} width={} inference={:.2} ms",
+                chunk.len(),
+                bucket_w,
+                batch_started.elapsed().as_secs_f64() * 1000.0
+            );
         }
 
+        let non_empty = outputs.iter().filter(|line| !line.text.is_empty()).count();
+        debug!(
+            "ocr-core: recognized {non_empty}/{} crops in {batches} batch(es) in {:.2} ms",
+            outputs.len(),
+            total_started.elapsed().as_secs_f64() * 1000.0
+        );
         Ok(outputs)
     }
 

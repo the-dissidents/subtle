@@ -1,5 +1,8 @@
+use std::time::Instant;
+
 use anyhow::{Result, bail};
 use image::RgbImage;
+use log::{debug, info};
 use ndarray::Array4;
 use ort::{session::Session, value::TensorRef};
 
@@ -82,6 +85,14 @@ impl Detector {
         session: SessionOptions,
     ) -> Result<Self> {
         let session = build_session(&paths.det, session)?;
+        info!(
+            "ocr-core: detector ready (limit_side={}, min_side={}, thresh={:.2}, box_thresh={:.2}, unclip={:.2})",
+            config.limit_side_len,
+            config.min_side_len,
+            config.thresh,
+            config.box_thresh,
+            config.unclip_ratio
+        );
         let postprocess = DbPostProcess::new(DbPostProcessConfig {
             thresh: config.thresh,
             box_thresh: config.box_thresh,
@@ -149,6 +160,7 @@ impl Detector {
 
     fn detect_candidates(&mut self, det_image: &RgbImage) -> Result<Vec<(Quad, f32)>> {
         let input = resize_to_multiple_for_det(det_image, self.config.limit_side_len);
+        let started = Instant::now();
         let tensor: Array4<f32> = rgb_to_nchw(&input, self.config.mean, self.config.std);
         let tensor_ref = TensorRef::from_array_view(&tensor)
             .map_err(|e| anyhow::anyhow!("failed to build detection input tensor: {e}"))?;
@@ -173,6 +185,15 @@ impl Detector {
         let candidates = self
             .postprocess
             .process(array, det_image.width(), det_image.height())?;
+        debug!(
+            "ocr-core: detection on {}x{} (input {}x{}) -> {} boxes in {:.2} ms",
+            det_image.width(),
+            det_image.height(),
+            input.width(),
+            input.height(),
+            candidates.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
         Ok(candidates
             .into_iter()
             .map(|candidate| (candidate.bbox, candidate.score))

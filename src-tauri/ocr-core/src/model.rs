@@ -8,6 +8,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use fs2::FileExt;
+use log::{debug, info};
 use sha2::{Digest, Sha256};
 
 const DET_URL: &str = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx";
@@ -84,6 +85,13 @@ pub fn missing_model_count(dir: &Path) -> usize {
 pub fn ensure_models(dir: &Path) -> Result<ModelPaths> {
     fs::create_dir_all(dir)
         .with_context(|| format!("failed to create model cache {}", dir.display()))?;
+    let missing = missing_model_count(dir);
+    info!(
+        "ocr-core: model cache {} (missing {}/{} assets)",
+        dir.display(),
+        missing,
+        MODEL_ASSETS.len()
+    );
 
     let mut lock = None;
     for asset in MODEL_ASSETS {
@@ -116,6 +124,7 @@ fn ensure_asset(asset: ModelAsset, path: &Path) -> Result<()> {
                 bail!("model asset path is not a file: {}", path.display());
             }
             verify_sha256(path, asset.sha256)?;
+            debug!("ocr-core: using cached {} ({})", asset.name, path.display());
             return Ok(());
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -125,7 +134,10 @@ fn ensure_asset(asset: ModelAsset, path: &Path) -> Result<()> {
         }
     }
 
-    download_asset(asset, path).with_context(|| format!("failed to prepare {}", asset.name))
+    info!("ocr-core: downloading {} from {}", asset.name, asset.url);
+    download_asset(asset, path).with_context(|| format!("failed to prepare {}", asset.name))?;
+    info!("ocr-core: installed {} at {}", asset.name, path.display());
+    Ok(())
 }
 
 fn part_path(path: &Path) -> PathBuf {

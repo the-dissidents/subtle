@@ -4903,6 +4903,7 @@ dependencies = [
  "fs2",
  "image",
  "imageproc",
+ "log",
  "ndarray",
  "ort",
  "reqwest 0.12.28",

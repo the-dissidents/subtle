@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use log::debug;
+
 use super::{FinalSrtCue, RawOcrCue};
 use super::text::{clean_ocr_text, is_core_script_char, is_meaningful_subtitle};
 
@@ -259,6 +261,7 @@ pub fn merge_and_filter_cues(
         strip_persistent_watermarks(&mut cues);
     }
 
+    let input_cues = cues.len();
     let mut initial: Vec<WorkingCue> = Vec::with_capacity(cues.len());
     for raw in cues {
         let start = raw.start.max(0.0);
@@ -281,8 +284,10 @@ pub fn merge_and_filter_cues(
         });
     }
 
+    let initial_len = initial.len();
     // Pass 1: Merge adjacent jittery / fade-in / background-split slices
     let pass1 = consolidate_working_cues(initial, sim_thresh, max_gap_sec);
+    let pass1_len = pass1.len();
 
     // Filter out isolated single-frame flashes shorter than `min_duration_sec`, as well as
     // ultra-brief (< 0.32s) low-confidence (< 0.72) noise blips that never stabilized.
@@ -293,10 +298,12 @@ pub fn merge_and_filter_cues(
             dur >= min_duration_sec && !(dur < 0.32 && c.best_conf < 0.72)
         })
         .collect();
+    let filtered_len = filtered.len();
 
     // Pass 2: Re-consolidate cues that were previously separated by a discarded single-frame noise glitch
     let pass2 = consolidate_working_cues(filtered, sim_thresh, max_gap_sec);
 
+    let pass2_len = pass2.len();
     let mut out: Vec<FinalSrtCue> = Vec::with_capacity(pass2.len());
     for item in pass2 {
         let mut start = item.start;
@@ -320,5 +327,14 @@ pub fn merge_and_filter_cues(
         }
     }
 
+    debug!(
+        "postprocess: input={} initial={} pass1={} filtered={} pass2={} final={}",
+        input_cues,
+        initial_len,
+        pass1_len,
+        filtered_len,
+        pass2_len,
+        out.len()
+    );
     out
 }

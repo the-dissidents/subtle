@@ -6,7 +6,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use ffmpeg::error::EAGAIN;
-use log::warn;
+use log::{debug, info, warn};
 use tauri::ipc::Channel;
 
 use crate::media::{accel, demux, units};
@@ -64,6 +64,20 @@ pub(super) fn run_anchor_fast_pipeline(
     let target_stream_idx = stream_info.index();
     let coarse_interval = 1.0 / sample_fps.clamp(1.0, 8.0);
     let ring_slot_interval = MIN_RING_SLOT_INTERVAL_SEC.min(coarse_interval * 0.5);
+    info!(
+        "hardsub: fast pipeline start stream={} frame={}x{} anchors={} sample_fps={:.2} coarse_interval={:.3}s ring_interval={:.3}s high_contrast={} similarity={:.2} range={:.2}..{}",
+        target_stream_idx,
+        frame_w,
+        frame_h,
+        anchors.len(),
+        sample_fps,
+        coarse_interval,
+        ring_slot_interval,
+        high_contrast,
+        similarity_threshold,
+        window.t_start,
+        window.t_end.map_or_else(|| "end".to_string(), |end| format!("{end:.2}"))
+    );
 
     // Jump straight to the user-selected start point (skipping OP / earlier content entirely)
     let hit_end = std::cell::Cell::new(false);
@@ -160,6 +174,8 @@ pub(super) fn run_anchor_fast_pipeline(
         if batch_crops.is_empty() {
             return Ok(());
         }
+        let batch_len = batch_crops.len();
+        let before = *recognized_valid_slices;
         let results = ocr_session.recognize_line_batch(batch_crops, cancel_flag)?;
         for (&seg_id, out) in batch_seg_ids.iter().zip(results) {
             if postprocess::is_meaningful_subtitle(&out.text, out.confidence, MIN_HARDSUB_CONF) {
@@ -168,6 +184,12 @@ pub(super) fn run_anchor_fast_pipeline(
                 *recognized_valid_slices += 1;
             }
         }
+        debug!(
+            "hardsub: recognition batch crops={} accepted={} total_valid={}",
+            batch_len,
+            *recognized_valid_slices - before,
+            *recognized_valid_slices
+        );
         batch_seg_ids.clear();
         batch_crops.clear();
         *last_batch_flush = Instant::now();
@@ -545,6 +567,7 @@ pub(super) fn run_anchor_fast_pipeline(
         return Ok(None);
     }
 
+    let total_segments = segments.len();
     let mut per_anchor_raw: Vec<Vec<RawOcrCue>> = vec![Vec::new(); anchors.len()];
     for seg in segments {
         if let Some(text) = seg.text {
@@ -563,8 +586,17 @@ pub(super) fn run_anchor_fast_pipeline(
         .map(|raw| postprocess::merge_and_filter_cues(raw, similarity_threshold, 0.16, 0.38, false))
         .collect();
 
+    let per_anchor_counts: Vec<usize> = per_anchor_final.iter().map(Vec::len).collect();
     let final_cues = combine_multi_anchor_cues(per_anchor_final);
     let count = final_cues.len();
+    info!(
+        "hardsub: fast pipeline summary segments={} valid_slices={} per_anchor_cues={:?} final_cues={} elapsed={:.2}s",
+        total_segments,
+        recognized_valid_slices,
+        per_anchor_counts,
+        count,
+        pipeline_start.elapsed().as_secs_f64()
+    );
     let srt = postprocess::format_srt(&final_cues);
     Ok(Some((srt, count)))
 }

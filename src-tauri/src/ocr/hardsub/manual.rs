@@ -6,6 +6,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use ffmpeg::error::EAGAIN;
+use log::{debug, info};
 use tauri::ipc::Channel;
 
 use crate::media::{accel, demux, units};
@@ -62,6 +63,22 @@ pub(super) fn run_manual_roi_pipeline(
     let target_stream_idx = stream_info.index();
     let coarse_interval = 1.0 / sample_fps.clamp(1.0, 8.0);
     let ring_slot_interval = MIN_RING_SLOT_INTERVAL_SEC.min(coarse_interval * 0.5);
+    info!(
+        "hardsub: manual ROI pipeline start stream={} frame={}x{} roi={}x{} at ({},{}) sample_fps={:.2} coarse_interval={:.3}s high_contrast={} similarity={:.2} range={:.2}..{}",
+        target_stream_idx,
+        frame_w,
+        frame_h,
+        px_roi.2,
+        px_roi.3,
+        px_roi.0,
+        px_roi.1,
+        sample_fps,
+        coarse_interval,
+        high_contrast,
+        similarity_threshold,
+        window.t_start,
+        window.t_end.map_or_else(|| "end".to_string(), |end| format!("{end:.2}"))
+    );
 
     // Jump straight to the user-selected start point (skipping OP / earlier content entirely)
     let hit_end = std::cell::Cell::new(false);
@@ -117,6 +134,12 @@ pub(super) fn run_manual_roi_pipeline(
     let mut last_report = Instant::now();
 
     let commit_seg = |seg: ManualActiveSeg, raw_cues: &mut Vec<RawOcrCue>| {
+        debug!(
+            "hardsub: manual cue committed time={:.2}..{:.2}s confidence={:.2}",
+            seg.start,
+            seg.end.max(seg.start + 0.04),
+            seg.confidence
+        );
         raw_cues.push(RawOcrCue {
             start: seg.start,
             end: seg.end.max(seg.start + 0.04),
@@ -556,7 +579,14 @@ pub(super) fn run_manual_roi_pipeline(
         return Ok(None);
     }
 
+    let raw_cue_count = raw_cues.len();
     let (srt, count) =
         postprocess::finalize_cues_to_srt(raw_cues, similarity_threshold, 0.16, 0.38, true);
+    info!(
+        "hardsub: manual ROI pipeline summary raw_cues={} final_cues={} elapsed={:.2}s",
+        raw_cue_count,
+        count,
+        pipeline_start.elapsed().as_secs_f64()
+    );
     Ok(Some((srt, count)))
 }

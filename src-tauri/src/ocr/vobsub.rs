@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use ffmpeg::codec::{self, subtitle};
 use ffmpeg::error::EAGAIN;
-use log::warn;
+use log::{debug, info, warn};
 use tauri::ipc::Channel;
 
 use crate::media::{demux, units};
@@ -67,6 +67,16 @@ pub fn run_vobsub_ocr(
     let total_duration = demuxer.duration().0.max(0.0);
     let (t_start, t_end_opt) = resolve_time_range(total_duration, start_time, end_time)?;
     let effective_end = t_end_opt.unwrap_or(total_duration);
+    info!(
+        "vobsub: starting OCR path={} stream={} codec={} range={:.2}..{:.2} lang={} similarity={:.2}",
+        path.display(),
+        subtitle_stream_index,
+        codec_id.name(),
+        t_start,
+        effective_end,
+        language,
+        similarity_threshold
+    );
     let effective_span = (effective_end - t_start).max(0.1);
     let total_bytes = (demuxer.byte_size() as f64).max(1.0);
     let timebase = stream_info.timebase();
@@ -267,8 +277,22 @@ pub fn run_vobsub_ocr(
             return Ok(None);
         }
 
+        let ocr_started = Instant::now();
         let ocr_out = ocr_session.recognize_gray(&prepared_buf, cancel_flag)?;
-        if !postprocess::is_meaningful_subtitle(&ocr_out.text, ocr_out.confidence, 0.52) {
+        let meaningful =
+            postprocess::is_meaningful_subtitle(&ocr_out.text, ocr_out.confidence, 0.52);
+        debug!(
+            "vobsub: SPU {:.3}..{:.3}s bitmap={}x{} lines={} confidence={:.2} meaningful={} ocr={:.1}ms",
+            start_sec,
+            end_sec,
+            prepared_buf.width,
+            prepared_buf.height,
+            ocr_out.lines.len(),
+            ocr_out.confidence,
+            meaningful,
+            ocr_started.elapsed().as_secs_f64() * 1000.0
+        );
+        if !meaningful {
             continue;
         }
 
@@ -369,9 +393,15 @@ pub fn run_vobsub_ocr(
         return Ok(None);
     }
 
+    let raw_cue_count = raw_cues.len();
     let (srt, count) =
         postprocess::finalize_cues_to_srt(raw_cues, similarity_threshold, 0.08, 0.42, false);
-
+    info!(
+        "vobsub: finished raw_cues={} final_cues={} elapsed={:.2}s",
+        raw_cue_count,
+        count,
+        task_start.elapsed().as_secs_f64()
+    );
     Ok(Some((srt, count)))
 }
 

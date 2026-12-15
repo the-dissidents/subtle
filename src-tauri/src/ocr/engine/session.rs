@@ -1,4 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use log::{debug, info};
 
 use subtle_ocr_core::{
     Detector, DetectorConfig, ModelPaths, Provider, Recognizer, RecognizerConfig, SessionOptions,
@@ -101,6 +104,11 @@ impl OcrSession {
     {
         let cache_dir = resolve_model_cache_dir();
         let missing = missing_model_count(&cache_dir);
+        info!(
+            "ocr: initializing session (lang={}, cache_dir={}, missing_assets={missing})",
+            requested_lang.trim(),
+            cache_dir.display()
+        );
         if missing > 0 {
             on_notice(format!(
                 "首次运行正在自动下载自包含多语种 ONNX OCR 模型（共 {missing} 个文件，约 30 MB，缓存在本地后永久免下载）…"
@@ -113,6 +121,13 @@ impl OcrSession {
             )
         })?;
         let intra_threads = (num_cpus::get() / 2).clamp(2, 6);
+        let provider = provider_override().unwrap_or(Provider::Auto);
+        info!(
+            "ocr: session ready (intra_threads={intra_threads}, provider={provider:?}, det={}, rec={}, dict={})",
+            model_paths.det.display(),
+            model_paths.rec.display(),
+            model_paths.dict.display()
+        );
         Ok(Self {
             model_paths,
             intra_threads,
@@ -128,18 +143,24 @@ impl OcrSession {
         SessionOptions {
             intra_threads: self.intra_threads,
             inter_threads: 1,
-            provider: Provider::Auto,
+            provider: provider_override().unwrap_or(Provider::Auto),
         }
     }
 
     fn ensure_full_det(&mut self) -> Result<&mut Detector, String> {
         if self.full_det.is_none() {
+            let started = Instant::now();
+            info!("ocr: creating full-image detector (max_side=1280)");
             let detector = Detector::new(
                 &self.model_paths,
                 DetectorConfig::ppocr_v6(1280),
                 self.session_options(),
             )
             .map_err(|e| format!("初始化 ONNX OCR 检测会话失败：{e}"))?;
+            info!(
+                "ocr: full-image detector ready in {:.1} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
             self.full_det = Some(detector);
         }
         Ok(self.full_det.as_mut().unwrap())
@@ -147,12 +168,18 @@ impl OcrSession {
 
     fn ensure_det_only(&mut self) -> Result<&mut Detector, String> {
         if self.det_only.is_none() {
+            let started = Instant::now();
+            info!("ocr: creating anchor-probing detector (max_side=960)");
             let detector = Detector::new(
                 &self.model_paths,
                 DetectorConfig::ppocr_v6(960),
                 self.session_options(),
             )
             .map_err(|e| format!("初始化字幕范围预探测会话失败：{e}"))?;
+            info!(
+                "ocr: anchor-probing detector ready in {:.1} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
             self.det_only = Some(detector);
         }
         Ok(self.det_only.as_mut().unwrap())
@@ -160,12 +187,18 @@ impl OcrSession {
 
     fn ensure_recognizer(&mut self) -> Result<&mut Recognizer, String> {
         if self.recognizer.is_none() {
+            let started = Instant::now();
+            info!("ocr: creating line recognizer");
             let recognizer = Recognizer::new(
                 &self.model_paths,
                 RecognizerConfig::default(),
                 self.session_options(),
             )
             .map_err(|e| format!("初始化 ONNX OCR 识别会话失败：{e}"))?;
+            info!(
+                "ocr: line recognizer ready in {:.1} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
             self.recognizer = Some(recognizer);
         }
         Ok(self.recognizer.as_mut().unwrap())
@@ -181,11 +214,13 @@ impl OcrSession {
         if img.width() == 0 || img.height() == 0 || cancel_flag.load(Ordering::Relaxed) {
             return Ok(Vec::new());
         }
+        let started = Instant::now();
         let boxes = {
             let det = self.ensure_det_only()?;
             det.detect_boxes(img)
                 .map_err(|e| format!("字幕范围预探测执行失败：{e}"))?
         };
+        let raw_boxes = boxes.len();
 
         let mut out = Vec::with_capacity(boxes.len());
         for b in boxes {
@@ -206,6 +241,14 @@ impl OcrSession {
                 });
             }
         }
+        debug!(
+            "ocr: probe detection on {}x{} -> {}/{} boxes in {:.1} ms",
+            img.width(),
+            img.height(),
+            out.len(),
+            raw_boxes,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
         Ok(out)
     }
 
@@ -219,6 +262,7 @@ impl OcrSession {
         if crops.is_empty() || cancel_flag.load(Ordering::Relaxed) {
             return Ok(vec![OcrFrameOutput::default(); crops.len()]);
         }
+        let started = Instant::now();
         let target_lang = self.target_lang.clone();
         let recognized = {
             let rec = self.ensure_recognizer()?;
@@ -254,11 +298,20 @@ impl OcrSession {
             };
         }
 
+        let mut accepted_before_verify = 0usize;
+        for out in &batch_out {
+            if !out.text.is_empty() {
+                accepted_before_verify += 1;
+            }
+        }
+        let mut verified = 0usize;
+        let mut rejected_by_verify = 0usize;
         for (idx, out) in batch_out.iter_mut().enumerate() {
             if out.text.is_empty() || cancel_flag.load(Ordering::Relaxed) {
                 continue;
             }
             if needs_dbnet_verification_for_rec_only(&out.text, out.confidence) {
+                verified += 1;
                 let padded = pad_crop_with_replicated_border(&crops[idx], 16);
                 let det_boxes = self.detect_boxes_only(&padded, cancel_flag)?;
                 let best_det_score = det_boxes.iter().map(|b| b.score).fold(0.0f32, f32::max);
@@ -270,11 +323,20 @@ impl OcrSession {
                         &target_lang,
                     )
                 {
+                    rejected_by_verify += 1;
                     *out = OcrFrameOutput::default();
                 }
             }
         }
 
+        debug!(
+            "ocr: line batch crops={} recognized={} verified={} rejected_by_verify={} in {:.1} ms",
+            crops.len(),
+            accepted_before_verify,
+            verified,
+            rejected_by_verify,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
         Ok(batch_out)
     }
 
@@ -311,6 +373,7 @@ impl OcrSession {
             return Ok(OcrFrameOutput::default());
         }
 
+        let started = Instant::now();
         let target_lang = self.target_lang.clone();
         let detected = {
             let det = self.ensure_full_det()?;
@@ -318,8 +381,15 @@ impl OcrSession {
                 .map_err(|e| format!("ONNX OCR 检测执行失败：{e}"))?
         };
         if detected.is_empty() || cancel_flag.load(Ordering::Relaxed) {
+            debug!(
+                "ocr: full-frame OCR on {}x{} detected 0 lines in {:.1} ms",
+                img.width(),
+                img.height(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
             return Ok(OcrFrameOutput::default());
         }
+        let detected_count = detected.len();
 
         let mut boxes_meta = Vec::with_capacity(detected.len());
         let mut crops = Vec::with_capacity(detected.len());
@@ -478,10 +548,32 @@ impl OcrSession {
             0.0
         };
 
+        let line_count = lines.len();
+        debug!(
+            "ocr: full-frame OCR on {}x{} detected={} recognized_lines={} in {:.1} ms",
+            img.width(),
+            img.height(),
+            detected_count,
+            line_count,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
         Ok(OcrFrameOutput {
             text: full_text,
             confidence,
             lines,
         })
+    }
+}
+
+fn provider_override() -> Option<Provider> {
+    let value = std::env::var("SUBTLE_OCR_PROVIDER").ok()?;
+    if value.eq_ignore_ascii_case("cpu") {
+        info!("ocr: provider override from SUBTLE_OCR_PROVIDER=cpu");
+        Some(Provider::Cpu)
+    } else if value.eq_ignore_ascii_case("auto") {
+        info!("ocr: provider override from SUBTLE_OCR_PROVIDER=auto");
+        Some(Provider::Auto)
+    } else {
+        None
     }
 }
