@@ -1,0 +1,23 @@
+[package]
+name = "subtle-ocr-core"
+version = "0.1.0"
+edition = "2024"
+description = "Stripped-down PP-OCRv6 DBNet + CTC OCR core for subtle"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow = "1.0.100"
+fs2 = "0.4"
+image = { version = "0.25.10", default-features = false }
+imageproc = { version = "0.25", default-features = false }
+ndarray = "0.17"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "api-24", "download-binaries", "copy-dylibs", "tls-rustls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "api-24", "download-binaries", "copy-dylibs", "tls-rustls", "directml"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "api-24", "download-binaries", "copy-dylibs", "tls-rustls", "coreml"] }

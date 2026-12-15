@@ -98,6 +98,15 @@ impl HardwareDecoder {
         }
     }
 
+    /// Returns true when `frame` is backed by a GPU hardware surface.
+    #[inline]
+    pub fn is_hw_frame(frame: &Frame) -> bool {
+        unsafe {
+            let ptr = frame.as_ptr();
+            !ptr.is_null() && !(*ptr).hw_frames_ctx.is_null()
+        }
+    }
+
     pub fn transfer_frame(src: &Frame, dst: &mut Frame) -> Result<(), ffmpeg::Error> {
         unsafe {
             match av_hwframe_transfer_data(dst.as_mut_ptr(), src.as_ptr(), 0) {

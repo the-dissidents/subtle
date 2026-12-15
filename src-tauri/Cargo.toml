@@ -50,6 +50,9 @@ allsorts = "0.16.0"
 anyhow = "1.0.100"
 zstd = "0.13.3"
 rapidfuzz = "0.5.0"
+image = { version = "0.25.10", default-features = false }
+dirs = "6.0.0"
+subtle-ocr-core = { path = "ocr-core" }
 
 [target.'cfg(windows)'.dependencies]
 ffmpeg-sys-next = { version = "7.1.0", features = [] }
@@ -63,6 +66,9 @@ pprof = { version = "0.14.0", features = ["flamegraph", "frame-pointer"] }
 [features]
 # This feature is used for production builds or when a dev server is not specified, DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]
+
+[workspace]
+members = ["ocr-core"]
 
 [patch.crates-io]
 ffmpeg-sys-next = { git = "https://github.com/the-dissidents/rust-ffmpeg-sys.git", branch = "official" }

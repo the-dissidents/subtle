@@ -577,20 +577,20 @@ pub async fn sample_automatic(
 
 /**
  * Binary layout for `sample_automatic`:
- *  flags       : u8   (bit 0: has_audio, bit 1: has_video, bit 2: is_eof)
- *  reserved    : [u8; 3]
- *  [if has_audio]:
- *    start_index : u32
- *    length      : u32
- *    start_time  : f64
- *    end_time    : f64
- *    intensity   : [f32; length] (little-endian raw f32 bytes, 4-byte aligned)
- *  [if has_video]:
- *    start_time  : f64
- *    end_time    : f64
- *    kf_count    : u32
- *    reserved    : u32
- *    keyframes   : [(time: f64, byte_pos: i64); kf_count]
+ *  `flags`       : `u8` (`bit 0`: `has_audio`, `bit 1`: `has_video`, `bit 2`: `is_eof`)
+ *  `reserved`    : `[u8; 3]`
+ *  `[if has_audio]`:
+ *    `start_index` : `u32`
+ *    `length`      : `u32`
+ *    `start_time`  : `f64`
+ *    `end_time`    : `f64`
+ *    `intensity`   : `[f32; length]` (little-endian raw f32 bytes, 4-byte aligned)
+ *  `[if has_video]`:
+ *    `start_time`  : `f64`
+ *    `end_time`    : `f64`
+ *    `kf_count`    : `u32`
+ *    `reserved`    : `u32`
+ *    `keyframes`   : `[(time: f64, byte_pos: i64); kf_count]`
  */
 fn pack_sample_result(
     audio: Option<&audio::SamplerDeltaData>,

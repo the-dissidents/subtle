@@ -249,6 +249,11 @@ impl Sampler {
         std::mem::take(&mut self.data)
     }
 
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
     fn record_samples(&mut self, frame_time: units::Seconds, rate: f64, data: &[f32]) {
         if data.is_empty() || rate <= 0.0 || self.capacity == 0 {
             return;

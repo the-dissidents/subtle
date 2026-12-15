@@ -373,7 +373,10 @@ impl Sampler {
             let s = &*stream.as_ptr();
             let p = &*s.codecpar;
             (
-                (p.width.max(0) as u32, p.height.max(0) as u32),
+                (
+                    u32::try_from(p.width.max(0)).unwrap_or(0),
+                    u32::try_from(p.height.max(0)).unwrap_or(0),
+                ),
                 Rational(p.sample_aspect_ratio.num, p.sample_aspect_ratio.den),
                 Rational(s.sample_aspect_ratio.num, s.sample_aspect_ratio.den),
             )
@@ -415,6 +418,7 @@ impl Sampler {
         ))
     }
 
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn from_metadata(
         stream_info: demux::StreamInfo,
         sample_aspect_ratio: Rational,
@@ -644,7 +648,13 @@ mod tests {
     fn reorder_window_advances_known_range_continuously() {
         let mut s = test_sampler();
         for i in 0..20i64 {
-            s.record_packet_meta(Some(i * 40), Some(i * 40), 40, (i as isize) * 10, i == 0);
+            s.record_packet_meta(
+                Some(i * 40),
+                Some(i * 40),
+                40,
+                isize::try_from(i).unwrap() * 10,
+                i == 0,
+            );
         }
         assert_eq!(s.get_frame_before(Seconds(0.060)), Some((Seconds(0.040), 10)));
         assert_eq!(s.get_keyframe_before(Seconds(0.060)), Some((Seconds(0.0), 0)));
