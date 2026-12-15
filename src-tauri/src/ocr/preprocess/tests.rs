@@ -1,4 +1,25 @@
 use super::*;
+use crate::ocr::engine::OcrLineBox;
+
+#[test]
+fn lines_to_grid_bbox_maps_recognized_line_geometry_to_tight_region() {
+    let lines = [OcrLineBox {
+        x: 148.0,
+        y: 52.0,
+        width: 56.0,
+        height: 26.0,
+    }];
+    let bbox = lines_to_grid_bbox(&lines, (352, 128), 160, 48);
+    assert_eq!(
+        bbox,
+        GridBBox {
+            gx0: 65,
+            gy0: 17,
+            gx1: 95,
+            gy1: 32,
+        }
+    );
+}
 
 #[test]
 fn vobsub_autocrop_separates_bright_glyph_from_dark_outline_and_pads() {

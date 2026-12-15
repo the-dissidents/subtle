@@ -5,8 +5,15 @@ description = "Cross-platform subtitle editor"
 authors = ["the_dissidents"]
 edition = "2024"
 
+[profile.dev]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+
 [profile.test]
 inherits = "release"
+opt-level = 3
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

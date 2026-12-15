@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use ffmpeg::codec::{self, subtitle};
 use ffmpeg::error::EAGAIN;
-use log::{debug, info, warn};
+use log::{info, warn};
 use tauri::ipc::Channel;
 
 use crate::media::{demux, units};
@@ -277,22 +277,10 @@ pub fn run_vobsub_ocr(
             break;
         }
 
-        let ocr_started = Instant::now();
         let ocr_out = ocr_session.recognize_gray(&prepared_buf, cancel_flag)?;
         let meaningful = !ocr_out.text.trim().is_empty()
             && ocr_out.confidence.is_finite()
             && ocr_out.confidence >= postprocess::MIN_CUE_CONFIDENCE;
-        debug!(
-            "vobsub: SPU {:.3}..{:.3}s bitmap={}x{} lines={} confidence={:.2} meaningful={} ocr={:.1}ms",
-            start_sec,
-            end_sec,
-            prepared_buf.width,
-            prepared_buf.height,
-            ocr_out.text.chars().count(),
-            ocr_out.confidence,
-            meaningful,
-            ocr_started.elapsed().as_secs_f64() * 1000.0
-        );
         if !meaningful {
             continue;
         }

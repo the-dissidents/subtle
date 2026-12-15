@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -10,7 +11,21 @@ use subtle_ocr_core::{
 
 use crate::ocr::preprocess::GrayBuffer;
 
-use super::types::{DetectedTextBox, OcrFrameOutput};
+use super::types::{DetectedTextBox, OcrFrameOutput, OcrLineBox, OcrTextBlock};
+
+fn log_frame_result(blocks: &[OcrTextBlock], started: Instant) {
+    let mut summary = String::new();
+    for (idx, block) in blocks.iter().enumerate() {
+        if idx > 0 {
+            summary.push_str(", ");
+        }
+        let _ = write!(summary, "{:?} ({:.3})", block.text, block.confidence);
+    }
+    debug!(
+        "ocr: frame blocks=[{summary}] time={:.1} ms",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+}
 
 pub(crate) fn resolve_model_cache_dir() -> std::path::PathBuf {
     if let Ok(exe_path) = std::env::current_exe()
@@ -157,14 +172,11 @@ impl OcrSession {
         if img.width() == 0 || img.height() == 0 || cancel_flag.load(Ordering::Relaxed) {
             return Ok(Vec::new());
         }
-        let started = Instant::now();
         let boxes = {
             let det = self.ensure_det_only()?;
             det.detect_boxes(img)
                 .map_err(|e| format!("字幕范围预探测执行失败：{e}"))?
         };
-        let raw_boxes = boxes.len();
-
         let mut out = Vec::with_capacity(boxes.len());
         for b in boxes {
             let score = b.score;
@@ -184,14 +196,6 @@ impl OcrSession {
                 });
             }
         }
-        debug!(
-            "ocr: probe detection on {}x{} -> {}/{} boxes in {:.1} ms",
-            img.width(),
-            img.height(),
-            out.len(),
-            raw_boxes,
-            started.elapsed().as_secs_f64() * 1000.0
-        );
         Ok(out)
     }
 
@@ -237,17 +241,20 @@ impl OcrSession {
                 .map_err(|e| format!("ONNX OCR 检测执行失败：{e}"))?
         };
         if detected.is_empty() || cancel_flag.load(Ordering::Relaxed) {
-            debug!(
-                "ocr: full OCR on {}x{} detected 0 boxes in {:.1} ms",
-                img.width(),
-                img.height(),
-                started.elapsed().as_secs_f64() * 1000.0
-            );
+            log_frame_result(&[], started);
             return Ok(OcrFrameOutput::default());
         }
 
         let mut crops = Vec::with_capacity(detected.len());
+        let mut boxes = Vec::with_capacity(detected.len());
         for line in detected {
+            let (min_x, min_y, max_x, max_y) = line.bbox.axis_aligned_bounds();
+            boxes.push(OcrLineBox {
+                x: min_x as f32,
+                y: min_y as f32,
+                width: (max_x - min_x) as f32,
+                height: (max_y - min_y) as f32,
+            });
             crops.push(line.crop);
         }
         let recognized = {
@@ -256,10 +263,11 @@ impl OcrSession {
                 .map_err(|e| format!("ONNX OCR 识别执行失败：{e}"))?
         };
 
-        let mut texts = Vec::new();
+        let mut blocks = Vec::new();
+        let mut lines = Vec::new();
         let mut weighted_conf_sum = 0.0f32;
         let mut total_weight = 0.0f32;
-        for rec in recognized {
+        for (line_box, rec) in boxes.into_iter().zip(recognized) {
             let text = rec.text.trim().to_string();
             if text.is_empty() {
                 continue;
@@ -267,10 +275,17 @@ impl OcrSession {
             let weight = text.chars().count().max(1) as f32;
             weighted_conf_sum += rec.score * weight;
             total_weight += weight;
-            texts.push(text);
+            blocks.push(OcrTextBlock {
+                text,
+                confidence: rec.score.clamp(0.01, 0.999),
+            });
+            if line_box.width > 0.0 && line_box.height > 0.0 {
+                lines.push(line_box);
+            }
         }
 
-        if texts.is_empty() {
+        if blocks.is_empty() {
+            log_frame_result(&[], started);
             return Ok(OcrFrameOutput::default());
         }
         let confidence = if total_weight > 0.0 {
@@ -278,17 +293,16 @@ impl OcrSession {
         } else {
             0.0
         };
-        debug!(
-            "ocr: full OCR on {}x{} boxes={} nonempty_lines={} in {:.1} ms",
-            img.width(),
-            img.height(),
-            crops.len(),
-            texts.len(),
-            started.elapsed().as_secs_f64() * 1000.0
-        );
+        log_frame_result(&blocks, started);
+        let text = blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         Ok(OcrFrameOutput {
-            text: texts.join("\n"),
+            text,
             confidence,
+            lines,
         })
     }
 

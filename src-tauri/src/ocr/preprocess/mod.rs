@@ -12,5 +12,5 @@ pub use line_trim::trim_anchor_line_horizontal_span;
 pub use roi::{RoiExtractor, compute_pixel_roi};
 pub use signature::{
     GridBBox, RoiSignature, check_active_subtitle_presence, compute_signature,
-    count_emerged_glyph_cells, diff_signatures,
+    count_emerged_glyph_cells, diff_signatures, lines_to_grid_bbox,
 };

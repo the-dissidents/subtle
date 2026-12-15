@@ -6,7 +6,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use ffmpeg::error::EAGAIN;
-use log::{debug, info, warn};
+use log::{info, warn};
 use tauri::ipc::Channel;
 
 use crate::media::{accel, demux, units};
@@ -16,7 +16,8 @@ use crate::ocr::{
     postprocess::{self, FinalSrtCue, RawOcrCue},
     preprocess::{
         GrayBuffer, GridBBox, RoiExtractor, RoiSignature, check_active_subtitle_presence,
-        compute_pixel_roi, count_emerged_glyph_cells, diff_signatures, trim_anchor_line_horizontal_span,
+        compute_pixel_roi, count_emerged_glyph_cells, diff_signatures, lines_to_grid_bbox,
+        trim_anchor_line_horizontal_span,
     },
 };
 
@@ -32,16 +33,19 @@ use super::tracking::{
 struct RecognizedFrame {
     text: String,
     confidence: f32,
+    bbox: GridBBox,
 }
 
 /// Minimal OCR step for one frame of interest: run the full DBNet detector and
 /// recognizer on the anchor ROI crop, then keep the result only if its confidence
-/// reaches the hard-subtitle threshold.
+/// reaches the hard-subtitle threshold. Also maps the recognized line boxes into
+/// a tight `GridBBox` for local subtitle-presence tracking.
 fn recognize_frame_roi(
     ocr_session: &mut OcrSession,
     roi_extractor: &mut RoiExtractor,
     frame: &ffmpeg::frame::Video,
     px_roi: (u32, u32, u32, u32),
+    curr_sig: &RoiSignature,
     high_contrast: bool,
     rgb_buf: &mut image::RgbImage,
     cancel_flag: &AtomicBool,
@@ -53,17 +57,18 @@ fn recognize_frame_roi(
         return Ok(None);
     }
     if !out.confidence.is_finite() || out.confidence < MIN_HARDSUB_CONF {
-        debug!(
-            "hardsub: rejected OCR result confidence={:.3} threshold={:.2} chars={}",
-            out.confidence,
-            MIN_HARDSUB_CONF,
-            text.chars().count()
-        );
         return Ok(None);
     }
+    let bbox = lines_to_grid_bbox(
+        &out.lines,
+        (rgb_buf.width(), rgb_buf.height()),
+        curr_sig.grid_w,
+        curr_sig.grid_h,
+    );
     Ok(Some(RecognizedFrame {
         text,
         confidence: out.confidence,
+        bbox,
     }))
 }
 
@@ -278,33 +283,35 @@ pub(super) fn run_anchor_fast_pipeline(
 
             if !tr.has_anchor {
                 tr.has_anchor = true;
-                if let Some((_tx, _tw, bbox)) = trimmed {
-                    let text = recognize_frame_roi(
+                if let Some((_tx, _tw, fallback_bbox)) = trimmed {
+                    let recognized = recognize_frame_roi(
                         ocr_session,
                         &mut roi_extractor,
                         frame,
                         tr.px_roi,
+                        &curr_sig,
                         high_contrast,
                         &mut ocr_rgb_buf,
                         cancel_flag.as_ref(),
                     )?;
-                    if text.is_some() {
+                    if recognized.is_some() {
                         recognized_valid_slices += 1;
                     }
+                    let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
                     let dur = (coarse_interval * 0.5).min(0.20);
                     let seg_id = segments.len();
                     segments.push(CandidateSeg {
                         anchor_idx: a_idx,
                         start: frame_time,
                         end: frame_time + dur,
-                        text,
+                        text: recognized,
                     });
                     tr.last_active_time = frame_time;
                     tr.active = Some(ActiveLineState {
                         seg_id,
                         start: frame_time,
                         confirmed_sig: curr_sig,
-                        bbox,
+                        bbox: active_bbox,
                         slice_started_time: frame_time,
                     });
                 } else {
@@ -337,32 +344,34 @@ pub(super) fn run_anchor_fast_pipeline(
                     segments[prev_act.seg_id].end = slice_end;
                     tr.prev_seg_end = slice_end;
 
-                    if let Some((_tx, _tw, new_bbox)) = trimmed {
-                        let text = recognize_frame_roi(
+                    if let Some((_tx, _tw, fallback_bbox)) = trimmed {
+                        let recognized = recognize_frame_roi(
                             ocr_session,
                             &mut roi_extractor,
                             frame,
                             tr.px_roi,
+                            &curr_sig,
                             high_contrast,
                             &mut ocr_rgb_buf,
                             cancel_flag.as_ref(),
                         )?;
-                        if text.is_some() {
+                        if recognized.is_some() {
                             recognized_valid_slices += 1;
                         }
+                        let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
                         let seg_id = segments.len();
                         segments.push(CandidateSeg {
                             anchor_idx: a_idx,
                             start: frame_time,
                             end: frame_time + 0.04,
-                            text,
+                            text: recognized,
                         });
                         tr.last_active_time = frame_time;
                         tr.active = Some(ActiveLineState {
                             seg_id,
                             start: frame_time,
                             confirmed_sig: curr_sig,
-                            bbox: new_bbox,
+                            bbox: active_bbox,
                             slice_started_time: frame_time,
                         });
                     } else {
@@ -386,7 +395,22 @@ pub(super) fn run_anchor_fast_pipeline(
                     segments[prev_act.seg_id].end = off_time;
                     tr.prev_seg_end = off_time;
 
-                    if let Some((_tx, _tw, new_bbox)) = trimmed {
+                    if let Some((_tx, _tw, fallback_bbox)) = trimmed {
+                        let recognized = recognize_frame_roi(
+                            ocr_session,
+                            &mut roi_extractor,
+                            frame,
+                            tr.px_roi,
+                            &curr_sig,
+                            high_contrast,
+                            &mut ocr_rgb_buf,
+                            cancel_flag.as_ref(),
+                        )?;
+                        if recognized.is_some() {
+                            recognized_valid_slices += 1;
+                        }
+                        let active_bbox =
+                            recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
                         let onset_time = if off_idx + 1 < tr.ring_len {
                             let post_off_idle = tr.ring[off_idx].ensure_signature().clone();
                             let post_off_idle_t = tr.ring[off_idx].time;
@@ -395,7 +419,7 @@ pub(super) fn run_anchor_fast_pipeline(
                                 tr.ring_len - off_idx,
                                 &post_off_idle,
                                 post_off_idle_t,
-                                Some(new_bbox),
+                                Some(active_bbox),
                                 live_frame_dur,
                                 off_time,
                             );
@@ -404,31 +428,19 @@ pub(super) fn run_anchor_fast_pipeline(
                             off_time
                         };
 
-                        let text = recognize_frame_roi(
-                            ocr_session,
-                            &mut roi_extractor,
-                            frame,
-                            tr.px_roi,
-                            high_contrast,
-                            &mut ocr_rgb_buf,
-                            cancel_flag.as_ref(),
-                        )?;
-                        if text.is_some() {
-                            recognized_valid_slices += 1;
-                        }
                         let seg_id = segments.len();
                         segments.push(CandidateSeg {
                             anchor_idx: a_idx,
                             start: onset_time,
                             end: frame_time.max(onset_time + 0.04),
-                            text,
+                            text: recognized,
                         });
                         tr.last_active_time = frame_time;
                         tr.active = Some(ActiveLineState {
                             seg_id,
                             start: onset_time,
                             confirmed_sig: curr_sig,
-                            bbox: new_bbox,
+                            bbox: active_bbox,
                             slice_started_time: frame_time,
                         });
                     } else {
@@ -455,42 +467,44 @@ pub(super) fn run_anchor_fast_pipeline(
                         frame_time,
                     );
                 } else {
-                    let (_tx, _tw, new_bbox) = trimmed.unwrap();
+                    let (_tx, _tw, fallback_bbox) = trimmed.unwrap();
+                    let recognized = recognize_frame_roi(
+                        ocr_session,
+                        &mut roi_extractor,
+                        frame,
+                        tr.px_roi,
+                        &curr_sig,
+                        high_contrast,
+                        &mut ocr_rgb_buf,
+                        cancel_flag.as_ref(),
+                    )?;
+                    if recognized.is_some() {
+                        recognized_valid_slices += 1;
+                    }
+                    let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
                     let min_start = tr.prev_seg_end.max(window.t_start);
                     let (_, onset_time) = locate_compensated_onset(
                         &mut tr.ring,
                         tr.ring_len,
                         &tr.idle_anchor_sig,
                         tr.last_idle_time,
-                        Some(new_bbox),
+                        Some(active_bbox),
                         live_frame_dur,
                         min_start,
                     );
-                    let text = recognize_frame_roi(
-                        ocr_session,
-                        &mut roi_extractor,
-                        frame,
-                        tr.px_roi,
-                        high_contrast,
-                        &mut ocr_rgb_buf,
-                        cancel_flag.as_ref(),
-                    )?;
-                    if text.is_some() {
-                        recognized_valid_slices += 1;
-                    }
                     let seg_id = segments.len();
                     segments.push(CandidateSeg {
                         anchor_idx: a_idx,
                         start: onset_time,
                         end: frame_time.max(onset_time + 0.04),
-                        text,
+                        text: recognized,
                     });
                     tr.last_active_time = frame_time;
                     tr.active = Some(ActiveLineState {
                         seg_id,
                         start: onset_time,
                         confirmed_sig: curr_sig,
-                        bbox: new_bbox,
+                        bbox: active_bbox,
                         slice_started_time: frame_time,
                     });
                     tr.ring_len = 0;

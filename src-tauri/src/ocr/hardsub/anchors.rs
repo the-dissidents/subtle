@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use log::{debug, info};
+use log::info;
 
 use crate::media::{demux, units, video};
 use crate::ocr::{
@@ -384,13 +384,6 @@ pub fn probe_subtitle_anchors(
         extractor.extract_rgb_for_ocr(&vf.decoded, px_search, false, &mut probe_rgb)?;
         let det_boxes = ocr_session.detect_boxes_only(&probe_rgb, cancel_flag)?;
         actual_frames += 1;
-        debug!(
-            "hardsub: probe frame {}/{} time={:.3}s boxes={}",
-            p_idx + 1,
-            num_probes,
-            grab_t,
-            det_boxes.len()
-        );
 
         const PAD: f32 = 16.0;
         let content_w = (probe_rgb.width().saturating_sub(32)).max(1) as f32;
