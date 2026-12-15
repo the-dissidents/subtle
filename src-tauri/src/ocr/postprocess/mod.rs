@@ -1,13 +1,17 @@
-//! Minimal OCR post-processing: trim text, drop empty cues, merge adjacent
-//! identical cues, and format SRT.
+//! Minimal OCR post-processing: trim text, drop empty or low-confidence cues,
+//! merge adjacent identical cues, and format SRT.
 
 use std::fmt::Write as _;
+
+/// Minimum OCR confidence required to keep a cue.
+pub const MIN_CUE_CONFIDENCE: f32 = 0.52;
 
 #[derive(Clone, Debug)]
 pub struct RawOcrCue {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    pub confidence: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,13 +21,18 @@ pub struct FinalSrtCue {
     pub text: String,
 }
 
-/// Trim text, drop empty cues, and merge adjacent cues only when their trimmed
-/// text is identical and the gap is at most 0.5 s.
+/// Trim text, drop empty/low-confidence cues, and merge adjacent cues only when
+/// their trimmed text is identical and the gap is at most 0.5 s.
 pub fn merge_and_filter_cues_minimal(cues: Vec<RawOcrCue>) -> Vec<FinalSrtCue> {
     let mut out: Vec<FinalSrtCue> = Vec::new();
     for raw in cues {
         let text = raw.text.trim().to_string();
-        if text.is_empty() || !raw.start.is_finite() || !raw.end.is_finite() {
+        if text.is_empty()
+            || !raw.start.is_finite()
+            || !raw.end.is_finite()
+            || !raw.confidence.is_finite()
+            || raw.confidence < MIN_CUE_CONFIDENCE
+        {
             continue;
         }
         let mut start = raw.start.max(0.0);
@@ -95,10 +104,30 @@ mod tests {
     #[test]
     fn minimal_merge_joins_identical_adjacent_cues_and_drops_empty() {
         let cues = vec![
-            RawOcrCue { start: 1.0, end: 1.2, text: " hello ".to_string() },
-            RawOcrCue { start: 1.2, end: 2.0, text: "hello".to_string() },
-            RawOcrCue { start: 2.1, end: 2.5, text: "   ".to_string() },
-            RawOcrCue { start: 3.0, end: 4.0, text: "world".to_string() },
+            RawOcrCue {
+                start: 1.0,
+                end: 1.2,
+                text: " hello ".to_string(),
+                confidence: 0.9,
+            },
+            RawOcrCue {
+                start: 1.2,
+                end: 2.0,
+                text: "hello".to_string(),
+                confidence: 0.8,
+            },
+            RawOcrCue {
+                start: 2.1,
+                end: 2.5,
+                text: "   ".to_string(),
+                confidence: 0.9,
+            },
+            RawOcrCue {
+                start: 3.0,
+                end: 4.0,
+                text: "world".to_string(),
+                confidence: 0.9,
+            },
         ];
         let out = merge_and_filter_cues_minimal(cues);
         assert_eq!(out.len(), 2);
@@ -106,5 +135,32 @@ mod tests {
         assert!((out[0].start - 1.0).abs() < 1e-9);
         assert!((out[0].end - 2.0).abs() < 1e-9);
         assert_eq!(out[1].text, "world");
+    }
+
+    #[test]
+    fn minimal_merge_drops_low_or_invalid_confidence_cues() {
+        let cues = vec![
+            RawOcrCue {
+                start: 1.0,
+                end: 2.0,
+                text: "low".to_string(),
+                confidence: MIN_CUE_CONFIDENCE - 0.01,
+            },
+            RawOcrCue {
+                start: 2.0,
+                end: 3.0,
+                text: "nan".to_string(),
+                confidence: f32::NAN,
+            },
+            RawOcrCue {
+                start: 3.0,
+                end: 4.0,
+                text: "kept".to_string(),
+                confidence: MIN_CUE_CONFIDENCE,
+            },
+        ];
+        let out = merge_and_filter_cues_minimal(cues);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].text, "kept");
     }
 }

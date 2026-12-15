@@ -279,7 +279,9 @@ pub fn run_vobsub_ocr(
 
         let ocr_started = Instant::now();
         let ocr_out = ocr_session.recognize_gray(&prepared_buf, cancel_flag)?;
-        let meaningful = !ocr_out.text.trim().is_empty();
+        let meaningful = !ocr_out.text.trim().is_empty()
+            && ocr_out.confidence.is_finite()
+            && ocr_out.confidence >= postprocess::MIN_CUE_CONFIDENCE;
         debug!(
             "vobsub: SPU {:.3}..{:.3}s bitmap={}x{} lines={} confidence={:.2} meaningful={} ocr={:.1}ms",
             start_sec,
@@ -313,6 +315,7 @@ pub fn run_vobsub_ocr(
             start: start_sec,
             end: end_sec,
             text: ocr_out.text,
+            confidence: ocr_out.confidence,
         });
 
         if is_open_ended {

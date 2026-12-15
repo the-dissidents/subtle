@@ -6,7 +6,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use ffmpeg::error::EAGAIN;
-use log::{info, warn};
+use log::{debug, info, warn};
 use tauri::ipc::Channel;
 
 use crate::media::{accel, demux, units};
@@ -21,7 +21,7 @@ use crate::ocr::{
 };
 
 use super::{
-    IDLE_MAD_THRESH, IDLE_XOR_THRESH, MAX_UNVERIFIED_SPAN_SEC,
+    IDLE_MAD_THRESH, IDLE_XOR_THRESH, MAX_UNVERIFIED_SPAN_SEC, MIN_HARDSUB_CONF,
     MIN_RING_SLOT_INTERVAL_SEC, RING_CAP, RoiSlot, ScanWindow, combine_multi_anchor_cues,
 };
 use super::tracking::{
@@ -29,8 +29,14 @@ use super::tracking::{
     retain_idle_ring_overlap,
 };
 
+struct RecognizedFrame {
+    text: String,
+    confidence: f32,
+}
+
 /// Minimal OCR step for one frame of interest: run the full DBNet detector and
-/// recognizer on the anchor ROI crop, with no extra filtering or merging heuristics.
+/// recognizer on the anchor ROI crop, then keep the result only if its confidence
+/// reaches the hard-subtitle threshold.
 fn recognize_frame_roi(
     ocr_session: &mut OcrSession,
     roi_extractor: &mut RoiExtractor,
@@ -39,11 +45,26 @@ fn recognize_frame_roi(
     high_contrast: bool,
     rgb_buf: &mut image::RgbImage,
     cancel_flag: &AtomicBool,
-) -> Result<Option<String>, String> {
+) -> Result<Option<RecognizedFrame>, String> {
     roi_extractor.extract_rgb_for_ocr(frame, px_roi, high_contrast, rgb_buf)?;
     let out = ocr_session.recognize_rgb(rgb_buf, cancel_flag)?;
     let text = out.text.trim().to_string();
-    Ok((!text.is_empty()).then_some(text))
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if !out.confidence.is_finite() || out.confidence < MIN_HARDSUB_CONF {
+        debug!(
+            "hardsub: rejected OCR result confidence={:.3} threshold={:.2} chars={}",
+            out.confidence,
+            MIN_HARDSUB_CONF,
+            text.chars().count()
+        );
+        return Ok(None);
+    }
+    Ok(Some(RecognizedFrame {
+        text,
+        confidence: out.confidence,
+    }))
 }
 
 /// Minimal anchor-locked pipeline:
@@ -107,7 +128,7 @@ pub(super) fn run_anchor_fast_pipeline(
         anchor_idx: usize,
         start: f64,
         end: f64,
-        text: Option<String>,
+        text: Option<RecognizedFrame>,
     }
 
     struct ActiveLineState {
@@ -547,11 +568,12 @@ pub(super) fn run_anchor_fast_pipeline(
     let total_segments = segments.len();
     let mut per_anchor_raw: Vec<Vec<RawOcrCue>> = vec![Vec::new(); anchors.len()];
     for seg in segments {
-        if let Some(text) = seg.text {
+        if let Some(recognized) = seg.text {
             per_anchor_raw[seg.anchor_idx].push(RawOcrCue {
                 start: seg.start,
                 end: seg.end,
-                text,
+                text: recognized.text,
+                confidence: recognized.confidence,
             });
         }
     }

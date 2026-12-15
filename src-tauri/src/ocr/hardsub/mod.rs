@@ -47,6 +47,8 @@ impl ScanWindow {
     }
 }
 
+/// Minimum OCR confidence required to accept a hard-subtitle OCR result.
+const MIN_HARDSUB_CONF: f32 = 0.55;
 /// MAD threshold (`0..255`) for idle-state onset detection.
 const IDLE_MAD_THRESH: f32 = 8.0;
 /// Stroke-mask XOR threshold (`0..1`) for idle-state onset detection.
