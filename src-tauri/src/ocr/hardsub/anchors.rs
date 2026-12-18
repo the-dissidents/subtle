@@ -3,10 +3,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use log::info;
+use tauri::ipc::Channel;
 
 use crate::media::{demux, units, video};
 use crate::ocr::{
-    OcrAnchor, OcrRoi,
+    OcrAnchor, OcrEvent, OcrRoi,
     engine::OcrSession,
     preprocess::{RoiExtractor, compute_pixel_roi},
     resolve_time_range,
@@ -272,6 +273,7 @@ pub fn probe_subtitle_anchors(
     end_time: Option<f64>,
     ocr_session: &mut OcrSession,
     cancel_flag: &AtomicBool,
+    progress_channel: Option<&Channel<OcrEvent>>,
 ) -> Result<Vec<OcrAnchor>, String> {
     let mut demuxer = demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
     let index_opt = (video_stream_index >= 0).then_some(video_stream_index as usize);
@@ -372,40 +374,59 @@ pub fn probe_subtitle_anchors(
             }
         }
 
-        let Some(vf) = grabbed else {
-            continue;
-        };
-        let grab_t = vf.meta.time.0;
-        if (grab_t - last_grab_time).abs() < 0.04 {
-            continue;
+        let current_t = grabbed.as_ref().map_or(target_t, |f| f.meta.time.0);
+        if let Some(vf) = grabbed {
+            let grab_t = vf.meta.time.0;
+            if (grab_t - last_grab_time).abs() >= 0.04 {
+                last_grab_time = grab_t;
+
+                extractor.extract_rgb_for_ocr(&vf.decoded, px_search, false, &mut probe_rgb)?;
+                let det_boxes = ocr_session.detect_boxes_only(&probe_rgb, cancel_flag)?;
+                actual_frames += 1;
+
+                const PAD: f32 = 16.0;
+                let content_w = (probe_rgb.width().saturating_sub(32)).max(1) as f32;
+                let content_h = (probe_rgb.height().saturating_sub(32)).max(1) as f32;
+
+                for db in det_boxes {
+                    let rel_x = ((db.x - PAD) / content_w).clamp(0.0, 1.0);
+                    let rel_y = ((db.y - PAD) / content_h).clamp(0.0, 1.0);
+                    let rel_w = (db.width / content_w).clamp(0.0, 1.0 - rel_x);
+                    let rel_h = (db.height / content_h).clamp(0.0, 1.0 - rel_y);
+
+                    all_boxes.push(ProbedBox {
+                        probe_idx: p_idx,
+                        x: search_roi.x + f64::from(rel_x) * search_roi.width,
+                        y: search_roi.y + f64::from(rel_y) * search_roi.height,
+                        width: f64::from(rel_w) * search_roi.width,
+                        height: f64::from(rel_h) * search_roi.height,
+                    });
+                }
+            }
         }
-        last_grab_time = grab_t;
 
-        extractor.extract_rgb_for_ocr(&vf.decoded, px_search, false, &mut probe_rgb)?;
-        let det_boxes = ocr_session.detect_boxes_only(&probe_rgb, cancel_flag)?;
-        actual_frames += 1;
-
-        const PAD: f32 = 16.0;
-        let content_w = (probe_rgb.width().saturating_sub(32)).max(1) as f32;
-        let content_h = (probe_rgb.height().saturating_sub(32)).max(1) as f32;
-
-        for db in det_boxes {
-            let rel_x = ((db.x - PAD) / content_w).clamp(0.0, 1.0);
-            let rel_y = ((db.y - PAD) / content_h).clamp(0.0, 1.0);
-            let rel_w = (db.width / content_w).clamp(0.0, 1.0 - rel_x);
-            let rel_h = (db.height / content_h).clamp(0.0, 1.0 - rel_y);
-
-            all_boxes.push(ProbedBox {
-                probe_idx: p_idx,
-                x: search_roi.x + f64::from(rel_x) * search_roi.width,
-                y: search_roi.y + f64::from(rel_y) * search_roi.height,
-                width: f64::from(rel_w) * search_roi.width,
-                height: f64::from(rel_h) * search_roi.height,
+        if let Some(channel) = progress_channel {
+            let elapsed = probe_started.elapsed().as_secs_f64().max(0.001);
+            let processed = (current_t - t_start).max(0.0);
+            let _ = channel.send(OcrEvent::Progress {
+                progress: ((p_idx + 1) as f64 / num_probes as f64).clamp(0.0, 0.99),
+                current_time: current_t,
+                recognized_count: actual_frames,
+                speed_up: processed / elapsed,
             });
         }
     }
 
     let anchors = cluster_boxes_into_anchors(&all_boxes, actual_frames);
+    if let Some(channel) = progress_channel {
+        let elapsed = probe_started.elapsed().as_secs_f64().max(0.001);
+        let _ = channel.send(OcrEvent::Progress {
+            progress: 1.0,
+            current_time: t_end,
+            recognized_count: actual_frames,
+            speed_up: (t_end - t_start).max(0.0) / elapsed,
+        });
+    }
     info!(
         "hardsub: anchor probe finished frames={}/{} boxes={} anchors={} elapsed={:.2}s",
         actual_frames,

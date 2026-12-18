@@ -636,10 +636,12 @@ export const MAPI = {
 
     async ocrDetectAnchors(
         path: string, videoId: number, language: string,
-        startTime: number | null = null, endTime: number | null = null
+        startTime: number | null = null, endTime: number | null = null,
+        onEvent?: (ev: OcrEvent) => void
     ) {
+        const channel = new Channel<OcrEvent>((ev) => onEvent?.(ev));
         return await invoke<OcrAnchor[]>('ocr_detect_anchors', {
-            path, videoId, language, startTime, endTime
+            path, videoId, language, startTime, endTime, channel
         });
     },
 

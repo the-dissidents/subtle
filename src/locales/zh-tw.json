@@ -792,6 +792,7 @@
     "no-vobsub-track": "目前影片不含 VobSub／點陣圖字幕軌道",
     "preview-time": "預覽時間",
     "probe-anchors": "預偵測範圍",
+    "probed-frames": "已探測幀數",
     "probing-anchors": "正在抽幀偵測…",
     "progress": "辨識進度",
     "recognized-count": "已辨識條數",

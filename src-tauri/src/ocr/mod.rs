@@ -86,13 +86,16 @@ pub async fn ocr_detect_anchors(
     language: String,
     start_time: Option<f64>,
     end_time: Option<f64>,
+    channel: Channel<OcrEvent>,
 ) -> Result<Vec<OcrAnchor>, String> {
     info!(
         "ocr: detect_anchors request path={path} video_stream={video_id} lang={language} range={start_time:?}..{end_time:?}"
     );
     tauri::async_runtime::spawn_blocking(move || {
         let cancel = AtomicBool::new(false);
-        let mut session = engine::OcrSession::create(&language, |_| {})?;
+        let mut session = engine::OcrSession::create(&language, |message| {
+            let _ = channel.send(OcrEvent::Notice { message });
+        })?;
         hardsub::probe_subtitle_anchors(
             Path::new(&path),
             video_id,
@@ -100,6 +103,7 @@ pub async fn ocr_detect_anchors(
             end_time,
             &mut session,
             &cancel,
+            Some(&channel),
         )
     })
     .await
@@ -114,6 +118,7 @@ pub async fn ocr_detect_anchors(
     _language: String,
     _start_time: Option<f64>,
     _end_time: Option<f64>,
+    _channel: Channel<OcrEvent>,
 ) -> Result<Vec<OcrAnchor>, String> {
     Err(OCR_UNAVAILABLE_MESSAGE.to_string())
 }

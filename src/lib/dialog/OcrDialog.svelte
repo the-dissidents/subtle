@@ -141,7 +141,9 @@ const isFullRange = $derived(
 let frameLoading = $state<boolean>(false);
 let frameError = $state<string>('');
 let displayResolution = $state<[number, number]>(
-  player?.videoSize ? [player.videoSize[0], player.videoSize[1]] : [1920, 1080]
+  player?.videoSize
+    ? [player.videoSize[0] * (player.sampleAspectRatio ?? 1), player.videoSize[1]]
+    : [1920, 1080]
 );
 
 let isRunning = $state<boolean>(false);
@@ -172,6 +174,13 @@ const roiPixelSummary = $derived.by(() => {
   const ph = Math.round(roi.height * dh);
   return `${px}, ${py} — ${pw} × ${ph} px`;
 });
+const previewStageStyle = $derived.by(() => {
+  const [dw, dh] = displayResolution;
+  const safeW = dw > 0 ? dw : 16;
+  const safeH = dh > 0 ? dh : 9;
+  const maxWidth = (300 * safeW) / safeH;
+  return `width: min(100%, ${maxWidth.toFixed(2)}px); aspect-ratio: ${safeW} / ${safeH};`;
+});
 
 function persistSettings() {
   savedSettings.set({
@@ -194,10 +203,31 @@ async function runAnchorProbePreview() {
   isProbingAnchors = true;
   errorMessage = '';
   noticeMessage = '';
+  progressRatio = 0;
+  progressTimestamp = 0;
+  recognizedCount = 0;
+  progressSpeedUp = 0;
   try {
     const [probeStart, probeEnd] = rangeArgs();
-    const anchors = await MAPI.ocrDetectAnchors(videoPath, -1, language, probeStart, probeEnd);
+    const anchors = await MAPI.ocrDetectAnchors(
+      videoPath,
+      -1,
+      language,
+      probeStart,
+      probeEnd,
+      (ev) => {
+        if (ev.event === 'progress') {
+          progressRatio = ev.data.progress;
+          progressTimestamp = ev.data.currentTime;
+          recognizedCount = ev.data.recognizedCount;
+          progressSpeedUp = ev.data.speedUp;
+        } else if (ev.event === 'notice') {
+          noticeMessage = ev.data.message;
+        }
+      }
+    );
     detectedAnchors = anchors;
+    progressRatio = 1;
     if (anchors.length > 0) {
       autoDetectRoi = true;
       persistSettings();
@@ -786,6 +816,7 @@ onMount(async () => {
         class="roi-stage"
         class:disabled={isRunning}
         class:auto-mode={autoDetectRoi}
+        style={previewStageStyle}
         bind:this={roiStage}
         onmousedown={(ev) => {
           if (!autoDetectRoi) beginRoiDrag(ev, 'new');
@@ -894,7 +925,11 @@ onMount(async () => {
         {$_('ocrdialog.current-timestamp')}：<code>{Basic.formatTimestamp(progressTimestamp)}</code>
       </span>
       <span>
-        {$_('ocrdialog.recognized-count')}：<strong>{recognizedCount}</strong>
+        {#if isProbingAnchors}
+          {$_('ocrdialog.probed-frames')}：<strong>{recognizedCount}</strong>
+        {:else}
+          {$_('ocrdialog.recognized-count')}：<strong>{recognizedCount}</strong>
+        {/if}
       </span>
       {#if progressSpeedUp > 0.05}
         <span>
@@ -916,7 +951,7 @@ onMount(async () => {
         <button
           type="button"
           class="wide action-btn"
-          disabled={!rangeValid || (mode === 'vobSub' && selectedVobSubStream < 0) || (mode === 'hardSub' && !hasVideoStream)}
+          disabled={isProbingAnchors || !rangeValid || (mode === 'vobSub' && selectedVobSubStream < 0) || (mode === 'hardSub' && !hasVideoStream)}
           onclick={() => void startOcr()}
         >
           {$_('ocrdialog.start')}
@@ -1082,9 +1117,7 @@ onMount(async () => {
 
 .roi-stage {
   position: relative;
-  width: 100%;
   max-height: 300px;
-  aspect-ratio: 16 / 9;
   margin: 0 auto;
   overflow: hidden;
   border-radius: 4px;

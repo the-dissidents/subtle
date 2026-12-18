@@ -792,6 +792,7 @@
     "no-vobsub-track": "No VobSub / bitmap subtitle track in current video",
     "preview-time": "Preview time",
     "probe-anchors": "Probe lines",
+    "probed-frames": "Probed frames",
     "probing-anchors": "Probing keyframes...",
     "progress": "Progress",
     "recognized-count": "Recognized cues",

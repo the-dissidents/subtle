@@ -793,6 +793,7 @@
     "no-vobsub-track": "当前视频不含 VobSub / 位图字幕轨道",
     "preview-time": "预览时间",
     "probe-anchors": "预探测范围",
+    "probed-frames": "已探测帧数",
     "probing-anchors": "正在抽帧探测…",
     "progress": "识别进度",
     "recognized-count": "已识别条数",
