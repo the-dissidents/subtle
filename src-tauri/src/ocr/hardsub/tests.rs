@@ -166,6 +166,106 @@ fn onset_delay_compensation_eliminates_sampling_and_fade_lag_without_leaking_to_
         (1.060..=1.135).contains(&comp_fade),
         "expected fade-in ramp compensation near true 1.080s start, got {comp_fade:.4}"
     );
+
+    // 3. Slow linear fade-in (10% opacity per 40ms frame): per-frame progress delta is only 0.10,
+    // below the old 0.14 threshold; multi-slot ramp fitting must still recover the 0% start at 1.080s.
+    let slow_alphas = [
+        0.0f32, 0.0, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.0, 1.0,
+    ];
+    let mut slow_slots: Vec<RoiSlot> = slow_alphas
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| make_moving_bg_fade_slot(1.000 + (i as f64) * 0.040, i + 1, a))
+        .collect();
+    let slow_len = slow_slots.len();
+    let (_, comp_slow) = locate_compensated_onset(
+        &mut slow_slots,
+        slow_len,
+        &idle_anchor,
+        0.960,
+        Some(bbox),
+        0.040,
+        0.0,
+    );
+    assert!(
+        (1.040..=1.105).contains(&comp_slow),
+        "expected slow-fade onset compensation near true 1.080s start, got {comp_slow:.4}"
+    );
+}
+
+fn make_new_subtitle_slot(time: f64) -> RoiSlot {
+    let mut gray = GrayBuffer::default();
+    gray.resize_fill(320, 96, 55);
+    for y in 34..64 {
+        for x in 100..220 {
+            let gx = (x - 100) % 20;
+            if (2..16).contains(&gx) {
+                let outline = y <= 35 || y >= 62 || gx <= 3 || gx >= 14;
+                gray.data[y * 320 + x] = if outline { 12 } else { 245 };
+            }
+        }
+    }
+    RoiSlot {
+        time,
+        gray,
+        sig: RoiSignature::default(),
+        has_sig: false,
+    }
+}
+
+#[test]
+fn transition_onset_uses_offset_boundary_for_direct_replacement() {
+    let new_bbox = GridBBox {
+        gx0: 47,
+        gy0: 16,
+        gx1: 113,
+        gy1: 34,
+    };
+
+    // Direct cut: old subtitle slots 0..2, new subtitle starts at slot 3 and continues.
+    let mut slots: Vec<RoiSlot> = (0..8)
+        .map(|i| {
+            let t = 1.0 + f64::from(i) * 0.040;
+            if i < 3 {
+                make_textured_slot(t, true)
+            } else {
+                make_new_subtitle_slot(t)
+            }
+        })
+        .collect();
+    let curr_sig = slots[7].ensure_signature().clone();
+    let off_time = 1.10;
+    let onset = locate_transition_onset(&mut slots, 8, 3, off_time, &curr_sig, new_bbox, 0.040);
+    assert!(
+        (onset - off_time).abs() < 1e-6,
+        "direct replacement must start at offset boundary {off_time}, got {onset}"
+    );
+
+    // Gap: old disappears at slot 3, slots 3..4 are blank, new subtitle starts at slot 5.
+    let mut gap_slots: Vec<RoiSlot> = (0..8)
+        .map(|i| {
+            let t = 1.0 + f64::from(i) * 0.040;
+            match i {
+                0..=2 => make_textured_slot(t, true),
+                3..=4 => make_textured_slot(t, false),
+                _ => make_new_subtitle_slot(t),
+            }
+        })
+        .collect();
+    let gap_curr_sig = gap_slots[7].ensure_signature().clone();
+    let gap_onset = locate_transition_onset(
+        &mut gap_slots,
+        8,
+        3,
+        off_time,
+        &gap_curr_sig,
+        new_bbox,
+        0.040,
+    );
+    assert!(
+        gap_onset > 1.16 && gap_onset <= 1.20,
+        "expected new onset in blank gap between 1.16 and 1.20, got {gap_onset:.4}"
+    );
 }
 
 #[test]

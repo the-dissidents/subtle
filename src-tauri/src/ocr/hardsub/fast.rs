@@ -26,8 +26,8 @@ use super::{
     RING_CAP, RoiSlot, ScanWindow, combine_multi_anchor_cues,
 };
 use super::tracking::{
-    locate_compensated_offset, locate_compensated_onset, open_capped_video_decoder,
-    retain_idle_ring_overlap,
+    locate_compensated_offset, locate_compensated_onset, locate_transition_onset,
+    open_capped_video_decoder, retain_idle_ring_overlap,
 };
 
 struct RecognizedFrame {
@@ -327,15 +327,55 @@ pub(super) fn run_anchor_fast_pipeline(
             }
 
             if tr.active.is_some() {
-                let (presence, slice_span_exceeded, confirmed_clone, prev_bbox) = {
+                let (presence, slice_span_exceeded, confirmed_clone, prev_bbox, needs_text) = {
                     let act = tr.active.as_ref().unwrap();
                     let pres =
                         check_active_subtitle_presence(&act.confirmed_sig, act.bbox, &curr_sig);
                     let exceeded = (frame_time - act.slice_started_time) >= MAX_UNVERIFIED_SPAN_SEC;
-                    (pres, exceeded, act.confirmed_sig.clone(), act.bbox)
+                    let needs_text = segments[act.seg_id].text.is_none();
+                    (pres, exceeded, act.confirmed_sig.clone(), act.bbox, needs_text)
                 };
 
-                if presence.unchanged && !slice_span_exceeded {
+                if presence.unchanged && needs_text {
+                    // The subtitle is still present, but the first onset OCR was rejected (e.g.
+                    // below the confidence threshold). Retry on every coarse tick and attach the
+                    // accepted text to the same segment so the original onset time is preserved.
+                    let mut accepted = false;
+                    if let Some((_tx, _tw, _fallback_bbox)) = trimmed {
+                        let recognized = recognize_frame_roi(
+                            ocr_session,
+                            &mut roi_extractor,
+                            frame,
+                            tr.px_roi,
+                            &curr_sig,
+                            high_contrast,
+                            confidence_threshold,
+                            &mut ocr_rgb_buf,
+                            cancel_flag.as_ref(),
+                        )?;
+                        if recognized.is_some() {
+                            recognized_valid_slices += 1;
+                        }
+                        if let Some(recognized) = recognized {
+                            let active_bbox = recognized.bbox;
+                            let act = tr.active.as_mut().unwrap();
+                            let seg_start = act.start;
+                            segments[act.seg_id].text = Some(recognized);
+                            segments[act.seg_id].end = frame_time.max(seg_start + 0.04);
+                            act.confirmed_sig = curr_sig;
+                            act.bbox = active_bbox;
+                            act.slice_started_time = frame_time;
+                            tr.last_active_time = frame_time;
+                            accepted = true;
+                        }
+                    }
+                    if !accepted {
+                        let act = tr.active.as_mut().unwrap();
+                        segments[act.seg_id].end = frame_time.max(act.start + 0.04);
+                        tr.last_active_time = frame_time;
+                    }
+                    tr.ring_len = 0;
+                } else if presence.unchanged && !slice_span_exceeded {
                     let act = tr.active.as_ref().unwrap();
                     segments[act.seg_id].end = frame_time;
                     tr.last_active_time = frame_time;
@@ -417,22 +457,15 @@ pub(super) fn run_anchor_fast_pipeline(
                         }
                         let active_bbox =
                             recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
-                        let onset_time = if off_idx + 1 < tr.ring_len {
-                            let post_off_idle = tr.ring[off_idx].ensure_signature().clone();
-                            let post_off_idle_t = tr.ring[off_idx].time;
-                            let (_, new_start) = locate_compensated_onset(
-                                &mut tr.ring[off_idx..],
-                                tr.ring_len - off_idx,
-                                &post_off_idle,
-                                post_off_idle_t,
-                                Some(active_bbox),
-                                live_frame_dur,
-                                off_time,
-                            );
-                            new_start
-                        } else {
-                            off_time
-                        };
+                        let onset_time = locate_transition_onset(
+                            &mut tr.ring,
+                            tr.ring_len,
+                            off_idx,
+                            off_time,
+                            &curr_sig,
+                            active_bbox,
+                            live_frame_dur,
+                        );
 
                         let seg_id = segments.len();
                         segments.push(CandidateSeg {

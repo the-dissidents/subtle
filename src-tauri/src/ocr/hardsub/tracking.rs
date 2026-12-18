@@ -203,12 +203,50 @@ pub(super) fn binary_search_idle_onset_slot(
     lo
 }
 
+/// Locates a new subtitle's onset when an active subtitle disappears or changes.
+///
+/// If the new subtitle is already present at `off_idx` (the first frame where the old subtitle is
+/// no longer intact), the transition is a direct replacement and `off_time` is already the correct
+/// onset boundary. Otherwise `off_idx` is a genuine idle/blank frame and is used as the idle anchor
+/// for onset search over `slots[off_idx..]`.
+pub(super) fn locate_transition_onset(
+    slots: &mut [RoiSlot],
+    count: usize,
+    off_idx: usize,
+    off_time: f64,
+    new_confirmed_sig: &RoiSignature,
+    new_bbox: GridBBox,
+    frame_dur: f64,
+) -> f64 {
+    if off_idx >= count || off_idx + 1 >= count {
+        return off_time;
+    }
+    let off_sig = slots[off_idx].ensure_signature().clone();
+    let new_presence =
+        check_active_subtitle_presence(new_confirmed_sig, new_bbox, &off_sig);
+    if new_presence.unchanged || new_presence.presence_score >= 0.50 {
+        return off_time;
+    }
+
+    let off_time_at_slot = slots[off_idx].time;
+    let (_, new_start) = locate_compensated_onset(
+        &mut slots[off_idx..],
+        count - off_idx,
+        &off_sig,
+        off_time_at_slot,
+        Some(new_bbox),
+        frame_dur,
+        off_time,
+    );
+    new_start
+}
+
 /// Estimates and subtracts causal onset detection delay `(t_raw - t_true)` without extra OCR calls:
 /// 1. Sub-interval sampling & frame-burn quantization compensation inside `(t_last_absent, t_first_present]`
 ///    (aligns to the unbiased half-frame midpoint `(t0 + t1)/2`, matching Aegisub frame-timing convention
 ///    and ensuring `entry.start <= frame.time` in `subtle`'s `SubtitleRenderer`).
 /// 2. Multi-frame fade-in ramp slope back-extrapolation when consecutive ring slots exhibit a rising
-///    continuous opacity ramp (`r1 -> r2`), recovering the sub-threshold `0%`-opacity fade start.
+///    continuous opacity ramp, recovering the sub-threshold `0%`-opacity fade start.
 pub(super) fn locate_compensated_onset(
     slots: &mut [RoiSlot],
     count: usize,
@@ -236,7 +274,8 @@ pub(super) fn locate_compensated_onset(
     };
     let gap = (raw_t1 - t0).max(0.0);
 
-    // Measure continuous local opacity `r1` at `split_idx` (and `r2` at `split_idx + 1` for fade slope)
+    // Measure continuous local opacity `r1` at `split_idx` and detect rising fade-in ramps over
+    // multiple ring slots (including slow fades whose per-frame delta is small).
     let (r1, fade_extra) = if let Some(bbox) = target_bbox {
         let curr_sig = slots[count - 1].ensure_signature().clone();
         let norm_r1 = {
@@ -244,17 +283,36 @@ pub(super) fn locate_compensated_onset(
             estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, sig1).unwrap_or(1.0)
         };
 
-        // Detect genuine rising fade-in ramp across `split_idx -> split_idx + 1`
-        let ramp_back = if norm_r1 < 0.76 && split_idx + 1 < count {
-            let t2 = slots[split_idx + 1].time;
-            let dt12 = t2 - raw_t1;
-            let norm_r2 = {
-                let sig2 = slots[split_idx + 1].ensure_signature();
-                estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, sig2).unwrap_or(norm_r1)
-            };
-            if dt12 > 0.004 && norm_r2 >= norm_r1 + 0.14 {
-                let slope = f64::from(norm_r2 - norm_r1) / dt12;
-                (f64::from(norm_r1) / slope).min(2.2 * eff_fd)
+        let ramp_back = if norm_r1 < 0.76 {
+            let mut ramp_end_time = raw_t1;
+            let mut ramp_end_prog = norm_r1;
+            for slot in &mut slots[split_idx + 1..count] {
+                let slot_time = slot.time;
+                let progress = {
+                    let sig = slot.ensure_signature();
+                    estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, sig).unwrap_or(0.0)
+                };
+                if progress > ramp_end_prog + 0.02 {
+                    ramp_end_time = slot_time;
+                    ramp_end_prog = progress;
+                    if progress >= 0.92 {
+                        break;
+                    }
+                }
+            }
+            if ramp_end_time > raw_t1 {
+                let dt = ramp_end_time - raw_t1;
+                let dp = f64::from(ramp_end_prog - norm_r1);
+                if dt > 0.004 && dp >= 0.05 {
+                    let slope = dp / dt;
+                    if slope > 0.05 {
+                        f64::from(norm_r1) / slope
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                }
             } else {
                 0.0
             }
@@ -268,7 +326,7 @@ pub(super) fn locate_compensated_onset(
 
     let compensated = if fade_extra > 0.004 {
         // Multi-frame fade-in: back-extrapolate past sub-threshold faint first frame(s)
-        let max_shift = 2.5 * eff_fd + (gap - eff_fd).max(0.0);
+        let max_shift = (split_idx as f64 + 2.0) * eff_fd + (gap - eff_fd).max(0.0);
         let shift = (fade_extra + 0.35 * eff_fd).min(max_shift);
         (raw_t1 - shift).max(min_allowed_time)
     } else {

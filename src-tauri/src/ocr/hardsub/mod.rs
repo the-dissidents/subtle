@@ -59,9 +59,9 @@ const MAX_UNVERIFIED_SPAN_SEC: f64 = 1.25;
 const MIN_RING_SLOT_INTERVAL_SEC: f64 = 0.032;
 /// Fixed ring-buffer capacity holding intermediate ROI frames across a coarse sample step (plus overlap).
 const RING_CAP: usize = 48;
-/// Sliding tail slots (~130ms) retained across idle coarse ticks so faint fade-ins beginning just
+/// Sliding tail slots (~330ms) retained across idle coarse ticks so faint fade-ins beginning just
 /// before a coarse check are never clipped or absorbed into `idle_anchor_sig`.
-const IDLE_OVERLAP_SLOTS: usize = 4;
+const IDLE_OVERLAP_SLOTS: usize = 8;
 
 #[derive(Default)]
 struct RoiSlot {
