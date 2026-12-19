@@ -4,7 +4,7 @@ use log::info;
 use crate::media::{accel, demux};
 use crate::ocr::preprocess::{
     GridBBox, RoiSignature, check_active_subtitle_presence, count_emerged_glyph_cells,
-    diff_signatures,
+    diff_signatures, estimate_template_fade,
 };
 
 use super::{IDLE_MAD_THRESH, IDLE_OVERLAP_SLOTS, IDLE_XOR_THRESH, RoiSlot};
@@ -203,94 +203,50 @@ pub(super) fn binary_search_idle_onset_slot(
     lo
 }
 
+/// Minimum high-pass template correlation for an observation to count as the same line.
+pub(super) const FADE_MATCH_CORRELATION: f32 = 0.50;
+/// Correlation required to enter a fade-out or to treat a full-opacity line as stable.
+pub(super) const FADE_LINE_CORRELATION: f32 = 0.80;
+/// Relative opacity below which a line is invisible.
 pub(super) const FADE_MIN_OPACITY: f32 = 0.02;
-pub(super) const FADE_OUT_ENTER_MIN_OPACITY: f32 = 0.12;
+/// Relative opacity above which a line is still at full plateau.
 pub(super) const FADE_OUT_MAX_OPACITY: f32 = 0.85;
+/// Upper bound for following a fade-out before forcing closure.
+pub(super) const FADE_MAX_DURATION_SEC: f64 = 4.0;
 
-/// Detects a multi-frame opacity ramp at onset rather than a hard cut. Slots must still contain the
-/// pre-onset idle anchor and the rising fade frames.
-pub(super) fn detect_fade_in_ramp(
-    slots: &mut [RoiSlot],
-    count: usize,
-    idle_anchor: &RoiSignature,
-    target_bbox: GridBBox,
-) -> bool {
-    if count < 4 {
-        return false;
-    }
-    let curr_sig = slots[count - 1].ensure_signature().clone();
-    let mut started = false;
-    let mut first_progress = 0.0f32;
-    let mut peak_progress = 0.0f32;
-    let mut prev_progress = 0.0f32;
-    let mut rising_steps = 0u32;
-    for slot in slots.iter_mut().take(count) {
-        let progress = {
-            let sig = slot.ensure_signature();
-            estimate_local_onset_progress(idle_anchor, &curr_sig, target_bbox, sig).unwrap_or(0.0)
-        };
-        if !started {
-            if progress >= 0.10 {
-                started = true;
-                first_progress = progress;
-                peak_progress = progress;
-                prev_progress = progress;
-            }
-            continue;
-        }
-        if progress > prev_progress + 0.025 {
-            rising_steps += 1;
-        }
-        prev_progress = prev_progress.max(progress);
-        peak_progress = peak_progress.max(progress);
-    }
-    started && rising_steps >= 2 && peak_progress >= 0.75 && peak_progress - first_progress >= 0.10
-}
-
-/// Locates the compensated end of a fade-out by finding the last ring frame that still matches the
-/// full-opacity template and interpolating the opacity ramp to zero before the first non-matching
-/// frame.
+/// Locates the compensated end of a fade-out from the ring history using the high-pass template
+/// opacity/correlation estimate.
 pub(super) fn estimate_fade_out_end(
     slots: &mut [RoiSlot],
     count: usize,
-    idle_anchor: &RoiSignature,
     template: &RoiSignature,
     bbox: GridBBox,
 ) -> Option<f64> {
     if count < 2 {
         return None;
     }
-    let mut samples: Vec<(f64, f32)> = Vec::with_capacity(count);
+    let mut samples: Vec<(f64, f32, bool)> = Vec::with_capacity(count);
     for slot in slots.iter_mut().take(count) {
         let time = slot.time;
-        let opacity = estimate_local_onset_progress(
-            idle_anchor,
-            template,
-            bbox,
-            slot.ensure_signature(),
-        )
-        .unwrap_or(0.0)
-        .max(0.0);
-        samples.push((time, opacity));
+        let estimate = estimate_template_fade(template, bbox, slot.ensure_signature());
+        let (opacity, matched) = match estimate {
+            Some(est) => (
+                est.opacity.max(0.0),
+                est.correlation >= FADE_MATCH_CORRELATION && est.opacity >= FADE_MIN_OPACITY,
+            ),
+            None => (0.0, false),
+        };
+        samples.push((time, opacity, matched));
     }
-    let max_alpha = samples.iter().map(|(_, a)| *a).fold(0.0f32, f32::max);
-    let floor_alpha = samples.iter().map(|(_, a)| *a).fold(f32::INFINITY, f32::min);
-    if !floor_alpha.is_finite() || max_alpha - floor_alpha < 0.03 {
-        return None;
-    }
-    // Estimate the zero (background-floor) crossing at ~8% of the fade range.
-    let threshold = floor_alpha + 0.08 * (max_alpha - floor_alpha);
-    let last_above = samples
-        .iter()
-        .rposition(|(_, opacity)| *opacity >= threshold)?;
-    let (t_last, a_last) = samples[last_above];
-    let (t_next, a_next) = *samples.get(last_above + 1)?;
+    let last_match = samples.iter().rposition(|(_, _, matched)| *matched)?;
+    let (t_last, a_last, _) = samples[last_match];
+    let (t_next, a_next, _) = *samples.get(last_match + 1)?;
     let dt = (t_next - t_last).max(0.0);
     if dt <= f64::EPSILON {
         return Some(t_last);
     }
-    if a_last > a_next {
-        let frac = f64::from(((a_last - threshold) / (a_last - a_next)).clamp(0.0, 1.0));
+    if a_last > a_next && a_last > 0.005 {
+        let frac = f64::from((a_last / (a_last - a_next)).clamp(0.0, 1.0));
         Some((t_last + frac * dt).clamp(t_last, t_next))
     } else {
         Some(0.5 * (t_last + t_next))

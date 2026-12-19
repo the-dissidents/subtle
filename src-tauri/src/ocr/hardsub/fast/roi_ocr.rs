@@ -9,6 +9,7 @@ use crate::ocr::{
     preprocess::{GridBBox, RoiExtractor, RoiSignature, lines_to_grid_bbox},
 };
 
+#[derive(Clone)]
 pub(super) struct RecognizedFrame {
     pub(super) text: String,
     pub(super) confidence: f32,

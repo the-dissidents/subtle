@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
@@ -10,6 +11,7 @@ use crate::ocr::{
     preprocess::{
         GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
         check_active_subtitle_presence, count_emerged_glyph_cells, diff_signatures,
+        estimate_template_fade,
     },
 };
 
@@ -17,16 +19,29 @@ use super::super::{
     IDLE_MAD_THRESH, IDLE_XOR_THRESH, MAX_UNVERIFIED_SPAN_SEC, RoiSlot, ScanWindow,
 };
 use super::super::tracking::{
-    FADE_MIN_OPACITY, FADE_OUT_ENTER_MIN_OPACITY, FADE_OUT_MAX_OPACITY, detect_fade_in_ramp,
-    estimate_fade_out_end, estimate_local_onset_progress, locate_compensated_offset,
-    locate_compensated_onset, locate_transition_onset, retain_idle_ring_overlap,
+    FADE_LINE_CORRELATION, FADE_MATCH_CORRELATION, FADE_MAX_DURATION_SEC, FADE_MIN_OPACITY,
+    FADE_OUT_MAX_OPACITY, estimate_fade_out_end,
+    locate_compensated_offset, locate_compensated_onset, locate_transition_onset,
+    retain_idle_ring_overlap,
 };
 use super::roi_ocr::{
     CachedOcrOutput, RecognizedFrame, report_frame_detections, recognize_frame_roi,
 };
 
+/// Relative energy change that still counts as a stable fade-in plateau.
 const FADE_IN_ENERGY_STABLE_RATIO: f32 = 0.08;
+/// Safety cap for a subtitle that keeps changing contrast after fade-in trigger.
 const FADE_IN_MAX_WAIT_SEC: f64 = 1.5;
+/// Opacity increase that cancels a mistakenly detected fade-out.
+const FADE_RECOVERY_OPACITY_DELTA: f32 = 0.05;
+/// A new line immediately after a fade-out must have at least this fraction of the old peak contrast.
+const NEW_LINE_MIN_CONTRAST_RATIO: f32 = 0.35;
+/// Minimum decreasing opacity steps in the ring history to classify a presence drop as fade-out.
+const FADE_TREND_MIN_DECREASES: u32 = 3;
+/// Opacity change treated as noise when checking for a monotonic fade-out ramp.
+const FADE_TREND_STEP_EPSILON: f32 = 0.01;
+/// Minimum opacity drop from the recent peak to classify a presence drop as fade-out.
+const FADE_TREND_MIN_DROP: f32 = 0.15;
 
 /// Fade phase of an active anchor line. Opacity ramps are tracked explicitly so a slow
 /// fade-in/fade-out stays one subtitle while hard cuts still start a new segment.
@@ -53,6 +68,13 @@ pub(super) struct CandidateSeg {
 }
 
 /// Active subtitle line being tracked inside one anchor strip.
+struct ReadingVote {
+    text: String,
+    count: u32,
+    confidence: f32,
+    bbox: GridBBox,
+}
+
 pub(super) struct ActiveLineState {
     pub(super) seg_id: usize,
     pub(super) start: f64,
@@ -60,6 +82,8 @@ pub(super) struct ActiveLineState {
     bbox: GridBBox,
     fade: ActiveFade,
     last_verified_time: f64,
+    confirmed_time: f64,
+    readings: HashMap<String, ReadingVote>,
 }
 
 /// Per-anchor tracking state: frame ring buffer, idle reference, and active line.
@@ -129,7 +153,73 @@ impl TickContext<'_> {
 }
 
 /// Creates a new candidate segment and makes it the active line for this anchor.
-#[allow(clippy::too_many_arguments)]
+fn display_score(text: &str) -> (usize, usize) {
+    let spaces = text.chars().filter(|ch| ch.is_whitespace()).count();
+    (spaces, text.chars().count())
+}
+
+fn record_reading_string(
+    tr: &mut AnchorTracker,
+    segments: &mut [CandidateSeg],
+    text: &str,
+    confidence: f32,
+    bbox: GridBBox,
+) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let key = canonical_text_key(trimmed);
+    let Some(act) = tr.active.as_mut() else {
+        return;
+    };
+    let entry = act.readings.entry(key).or_insert_with(|| ReadingVote {
+        text: trimmed.to_string(),
+        count: 0,
+        confidence: 0.0,
+        bbox,
+    });
+    entry.count += 1;
+    entry.confidence = entry.confidence.max(confidence);
+    if display_score(trimmed) > display_score(&entry.text) {
+        entry.text = trimmed.to_string();
+        entry.bbox = bbox;
+    } else if display_score(trimmed) == display_score(&entry.text) {
+        entry.bbox = bbox;
+    }
+    let winner = act
+        .readings
+        .values()
+        .max_by(|a, b| {
+            (a.count, a.confidence)
+                .partial_cmp(&(b.count, b.confidence))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|vote| (vote.text.clone(), vote.confidence, vote.bbox));
+    if let Some((winner_text, winner_conf, winner_bbox)) = winner {
+        segments[act.seg_id].text = Some(RecognizedFrame {
+            text: winner_text,
+            confidence: winner_conf,
+            bbox: winner_bbox,
+        });
+        act.bbox = winner_bbox;
+    }
+}
+
+fn record_reading(
+    tr: &mut AnchorTracker,
+    segments: &mut [CandidateSeg],
+    recognized: &RecognizedFrame,
+) {
+    record_reading_string(
+        tr,
+        segments,
+        &recognized.text,
+        recognized.confidence,
+        recognized.bbox,
+    );
+}
+
 fn begin_segment(
     a_idx: usize,
     tr: &mut AnchorTracker,
@@ -138,17 +228,12 @@ fn begin_segment(
     fallback_bbox: GridBBox,
     recognized: Option<RecognizedFrame>,
     onset_time: f64,
-    fade_in: bool,
-    energy_bbox: GridBBox,
     ctx: &mut TickContext<'_>,
 ) {
     let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
-    let last_energy = if fade_in {
-        bbox_highpass_energy(&curr_sig, energy_bbox)
-    } else {
-        0.0
-    };
+    let last_energy = bbox_highpass_energy(&curr_sig, fallback_bbox);
     let seg_id = segments.len();
+    let recognized_for_vote = recognized.clone();
     segments.push(CandidateSeg {
         anchor_idx: a_idx,
         start: onset_time,
@@ -161,42 +246,18 @@ fn begin_segment(
         start: onset_time,
         confirmed_sig: curr_sig,
         bbox: active_bbox,
-        fade: if fade_in {
-            ActiveFade::In {
-                last_energy,
-                stable_ticks: 0,
-                started_time: ctx.frame_time,
-            }
-        } else {
-            ActiveFade::None
+        fade: ActiveFade::In {
+            last_energy,
+            stable_ticks: 0,
+            started_time: ctx.frame_time,
         },
         last_verified_time: ctx.frame_time,
+        confirmed_time: ctx.frame_time,
+        readings: HashMap::new(),
     });
-}
-
-/// Verification-time guard: ignore minor OCR jitter (punctuation/spaces or one bad word) but
-/// split when the recognized text length or horizontal footprint changed substantially.
-fn looks_like_different_subtitle(
-    existing_text: &str,
-    recognized: &RecognizedFrame,
-    prev_bbox: GridBBox,
-    new_bbox: GridBBox,
-) -> bool {
-    let old_key = canonical_text_key(existing_text);
-    let new_key = canonical_text_key(&recognized.text);
-    if old_key == new_key {
-        return false;
+    if let Some(rec) = recognized_for_vote {
+        record_reading(tr, segments, &rec);
     }
-    let old_len = old_key.chars().count().max(1) as f32;
-    let new_len = new_key.chars().count().max(1) as f32;
-    let length_ratio = new_len / old_len;
-    if length_ratio >= 1.25 || length_ratio <= 0.8 {
-        return true;
-    }
-    let old_w = (prev_bbox.gx1.saturating_sub(prev_bbox.gx0)).max(1) as f32;
-    let new_w = (new_bbox.gx1.saturating_sub(new_bbox.gx0)).max(1) as f32;
-    let width_ratio = new_w / old_w;
-    width_ratio >= 1.25 || width_ratio <= 0.8
 }
 
 #[allow(clippy::too_many_lines)]
@@ -215,6 +276,7 @@ fn handle_initial_anchor(
         let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
         let dur = (ctx.coarse_interval * 0.5).min(0.20);
         let seg_id = segments.len();
+        let recognized_for_vote = recognized.clone();
         segments.push(CandidateSeg {
             anchor_idx: a_idx,
             start: ctx.frame_time,
@@ -229,7 +291,12 @@ fn handle_initial_anchor(
             bbox: active_bbox,
             fade: ActiveFade::None,
             last_verified_time: ctx.frame_time,
+            confirmed_time: ctx.frame_time,
+            readings: HashMap::new(),
         });
+        if let Some(rec) = recognized_for_vote {
+            record_reading(tr, segments, &rec);
+        }
     } else {
         tr.idle_anchor_sig = curr_sig;
         tr.last_idle_time = ctx.frame_time;
@@ -266,7 +333,6 @@ fn handle_idle_line(
 
     let (_tx, _tw, fallback_bbox) = trimmed.unwrap();
     let idle_clone = tr.idle_anchor_sig.clone();
-    let fade_in = detect_fade_in_ramp(&mut tr.ring, tr.ring_len, &idle_clone, fallback_bbox);
     let min_start = tr.prev_seg_end.max(ctx.window.t_start);
     let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
     let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
@@ -287,8 +353,6 @@ fn handle_idle_line(
         fallback_bbox,
         recognized,
         onset_time,
-        fade_in,
-        fallback_bbox,
         ctx,
     );
     tr.ring_len = 0;
@@ -346,16 +410,34 @@ fn handle_fading_in(
 
     if plateau {
         let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
-        let act = tr.active.as_mut().unwrap();
         if let Some(recognized) = recognized {
-            let active_bbox = recognized.bbox;
-            segments[act.seg_id].text = Some(recognized);
-            segments[act.seg_id].end = ctx.frame_time.max(act.start + 0.04);
-            act.bbox = active_bbox;
+            record_reading(tr, segments, &recognized);
+            let act = tr.active.as_mut().unwrap();
+            let seg_start = act.start;
+            segments[act.seg_id].end = ctx.frame_time.max(seg_start + 0.04);
+            act.confirmed_sig = curr_sig;
+            act.fade = ActiveFade::None;
+            act.last_verified_time = ctx.frame_time;
+            act.confirmed_time = ctx.frame_time;
+        } else {
+            let has_text = tr
+                .active
+                .as_ref()
+                .is_some_and(|act| segments[act.seg_id].text.is_some());
+            if !has_text {
+                // Background texture triggered a fake fade-in; return to idle without emitting a cue.
+                tr.active = None;
+                tr.idle_anchor_sig = curr_sig;
+                tr.last_idle_time = ctx.frame_time;
+                tr.ring_len = 0;
+                return Ok(());
+            }
+            let act = tr.active.as_mut().unwrap();
+            act.confirmed_sig = curr_sig;
+            act.fade = ActiveFade::None;
+            act.last_verified_time = ctx.frame_time;
+            act.confirmed_time = ctx.frame_time;
         }
-        act.confirmed_sig = curr_sig;
-        act.fade = ActiveFade::None;
-        act.last_verified_time = ctx.frame_time;
     } else {
         let act = tr.active.as_mut().unwrap();
         act.bbox = fallback_bbox;
@@ -370,7 +452,8 @@ fn handle_fading_in(
 }
 
 #[allow(clippy::too_many_lines)]
-/// Fade-out state: follow decreasing opacity without starting a duplicate cue, then close at zero.
+/// Fade-out state: follow decreasing opacity without starting a duplicate cue, then close at zero
+/// and hand the frame ring back to idle with the last old-line frame as the background reference.
 fn handle_fading_out(
     a_idx: usize,
     tr: &mut AnchorTracker,
@@ -390,22 +473,30 @@ fn handle_fading_out(
         let act = tr.active.as_ref().unwrap();
         (act.seg_id, act.start, act.confirmed_sig.clone(), act.bbox)
     };
-    let idle_clone = tr.idle_anchor_sig.clone();
-    let fade_alpha = estimate_local_onset_progress(
-        &idle_clone,
-        &confirmed_clone,
-        bbox,
-        &curr_sig,
-    )
-    .unwrap_or(0.0);
-    let decreasing = fade_alpha < last_alpha - 0.015;
-    let still_fading = fade_alpha >= FADE_MIN_OPACITY
-        && decreasing
-        && ctx.frame_time - started_time <= 2.5;
-    if still_fading {
+    let fade_est = estimate_template_fade(&confirmed_clone, bbox, &curr_sig);
+    let (opacity, correlation) = fade_est
+        .map_or((0.0, 0.0), |est| (est.opacity.max(0.0), est.correlation));
+
+    let line_visible =
+        correlation >= FADE_MATCH_CORRELATION && opacity >= FADE_MIN_OPACITY;
+    // Background motion can briefly lower the estimate; if the line recovers or is still visible
+    // when the fade-out time budget expires, cancel the fade-out instead of splitting the cue.
+    if line_visible
+        && ((correlation >= FADE_LINE_CORRELATION
+            && opacity > last_alpha + FADE_RECOVERY_OPACITY_DELTA)
+            || ctx.frame_time - started_time > FADE_MAX_DURATION_SEC)
+    {
+        let act = tr.active.as_mut().unwrap();
+        act.fade = ActiveFade::None;
+        segments[seg_id].end = ctx.frame_time.max(start + 0.04);
+        tr.last_active_time = ctx.frame_time;
+        return Ok(());
+    }
+
+    if line_visible {
         let act = tr.active.as_mut().unwrap();
         act.fade = ActiveFade::Out {
-            last_alpha: fade_alpha,
+            last_alpha: opacity,
             started_time,
         };
         segments[seg_id].end = ctx.frame_time.max(start + 0.04);
@@ -413,28 +504,28 @@ fn handle_fading_out(
         return Ok(());
     }
 
-    let end_time = estimate_fade_out_end(
-        &mut tr.ring,
-        tr.ring_len,
-        &idle_clone,
-        &confirmed_clone,
-        bbox,
-    )
-    .unwrap_or(ctx.frame_time);
+    let end_time =
+        estimate_fade_out_end(&mut tr.ring, tr.ring_len, &confirmed_clone, bbox)
+            .unwrap_or(ctx.frame_time);
     let end_time = end_time.max(start + 0.04).min(ctx.frame_time.max(start + 0.04));
     segments[seg_id].end = end_time;
     tr.prev_seg_end = end_time;
     tr.active = None;
 
     if let Some((_tx, _tw, fallback_bbox)) = trimmed {
+        let old_peak_energy = bbox_highpass_energy(&confirmed_clone, bbox).max(1e-4);
+        let curr_energy = bbox_highpass_energy(&curr_sig, fallback_bbox);
+        if curr_energy / old_peak_energy < NEW_LINE_MIN_CONTRAST_RATIO {
+            // Still the faint tail of the old line; wait for idle onset to recognize a new line.
+            tr.idle_anchor_sig = curr_sig;
+            tr.last_idle_time = ctx.frame_time;
+            tr.ring_len = 0;
+            return Ok(());
+        }
         let off_idx = tr.ring[..tr.ring_len]
             .iter()
             .position(|slot| slot.time >= end_time)
             .unwrap_or(tr.ring_len.saturating_sub(1));
-        let off_sig = tr.ring[off_idx].ensure_signature().clone();
-        let sub_count = tr.ring_len.saturating_sub(off_idx);
-        let fade_in = sub_count >= 4
-            && detect_fade_in_ramp(&mut tr.ring[off_idx..], sub_count, &off_sig, fallback_bbox);
         let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
         let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
         let onset_time = locate_transition_onset(
@@ -454,8 +545,6 @@ fn handle_fading_out(
             fallback_bbox,
             recognized,
             onset_time,
-            fade_in,
-            fallback_bbox,
             ctx,
         );
     } else {
@@ -464,6 +553,47 @@ fn handle_fading_out(
     }
     tr.ring_len = 0;
     Ok(())
+}
+
+/// Returns true when ring opacity history since the current template was confirmed forms a
+/// monotonic decline large enough to be an ongoing fade-out rather than background-motion noise.
+fn recent_opacity_fading(
+    slots: &mut [RoiSlot],
+    template: &RoiSignature,
+    bbox: GridBBox,
+    current_opacity: f32,
+    confirmed_time: f64,
+) -> bool {
+    let mut prev: Option<f32> = None;
+    let mut peak = 0.0f32;
+    let mut decreases = 0u32;
+    let mut samples = 0u32;
+    for slot in slots {
+        if slot.time + 0.001 < confirmed_time {
+            continue;
+        }
+        let Some(est) = estimate_template_fade(template, bbox, slot.ensure_signature()) else {
+            continue;
+        };
+        if est.correlation < FADE_MATCH_CORRELATION {
+            continue;
+        }
+        let opacity = est.opacity.clamp(0.0, 2.0);
+        samples += 1;
+        peak = peak.max(opacity);
+        if let Some(previous) = prev {
+            if opacity > previous + FADE_TREND_STEP_EPSILON {
+                return false;
+            }
+            if opacity < previous - FADE_TREND_STEP_EPSILON {
+                decreases += 1;
+            }
+        }
+        prev = Some(opacity);
+    }
+    samples > FADE_TREND_MIN_DECREASES
+        && decreases >= FADE_TREND_MIN_DECREASES
+        && peak - current_opacity >= FADE_TREND_MIN_DROP
 }
 
 #[allow(clippy::too_many_lines)]
@@ -482,28 +612,22 @@ fn handle_steady_active_line(
         let needs_text = segments[act.seg_id].text.is_none();
         (pres, act.confirmed_sig.clone(), act.bbox, needs_text)
     };
-    let fade_alpha = estimate_local_onset_progress(
-        &tr.idle_anchor_sig,
-        &confirmed_clone,
-        prev_bbox,
-        &curr_sig,
-    )
-    .unwrap_or(1.0);
-
+    let fade_est = estimate_template_fade(&confirmed_clone, prev_bbox, &curr_sig);
+    let (tpl_opacity, tpl_correlation) = fade_est
+        .map_or((0.0, 0.0), |est| (est.opacity.max(0.0), est.correlation));
     if presence.unchanged && needs_text {
         let mut accepted = false;
         if let Some((_tx, _tw, _fallback_bbox)) = trimmed {
             let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
             if let Some(recognized) = recognized {
-                let active_bbox = recognized.bbox;
+                record_reading(tr, segments, &recognized);
                 let act = tr.active.as_mut().unwrap();
                 let seg_start = act.start;
-                segments[act.seg_id].text = Some(recognized);
                 segments[act.seg_id].end = ctx.frame_time.max(seg_start + 0.04);
                 act.confirmed_sig = curr_sig;
-                act.bbox = active_bbox;
                 act.fade = ActiveFade::None;
                 act.last_verified_time = ctx.frame_time;
+                act.confirmed_time = ctx.frame_time;
                 tr.last_active_time = ctx.frame_time;
                 accepted = true;
             }
@@ -514,6 +638,34 @@ fn handle_steady_active_line(
             tr.last_active_time = ctx.frame_time;
         }
         tr.ring_len = 0;
+        return Ok(());
+    }
+
+    if needs_text && !presence.unchanged {
+        // Unconfirmed candidate (usually background texture) did not stabilize; drop back to idle.
+        let act = tr.active.take().unwrap();
+        segments[act.seg_id].end = ctx.frame_time.max(act.start + 0.04);
+        tr.prev_seg_end = segments[act.seg_id].end;
+        tr.idle_anchor_sig = curr_sig;
+        tr.last_idle_time = ctx.frame_time;
+        tr.ring_len = 0;
+        return Ok(());
+    }
+
+    // Proactive fade-out detection: as soon as the line's template opacity drops below
+    // full plateau, keep tracking it as one fading cue instead of waiting for binary presence
+    // to break (which may skip straight to a very faint frame).
+    if trimmed.is_some()
+        && tpl_correlation >= FADE_LINE_CORRELATION
+        && tpl_opacity <= FADE_OUT_MAX_OPACITY
+    {
+        let act = tr.active.as_mut().unwrap();
+        segments[act.seg_id].end = ctx.frame_time.max(act.start + 0.04);
+        act.fade = ActiveFade::Out {
+            last_alpha: tpl_opacity,
+            started_time: ctx.frame_time,
+        };
+        tr.last_active_time = ctx.frame_time;
         return Ok(());
     }
 
@@ -533,76 +685,24 @@ fn handle_steady_active_line(
         if let Some((_tx, _tw, _fallback_bbox)) = trimmed
             && let Some(recognized) = ctx.recognize(tr.px_roi, &curr_sig)?
         {
-                let existing_text = segments[seg_id]
-                    .text
-                    .as_ref()
-                    .map(|r| r.text.clone())
-                    .unwrap_or_default();
-                let same_key = canonical_text_key(&existing_text)
-                    == canonical_text_key(&recognized.text);
-                if same_key {
-                    if recognized.text.chars().count() > existing_text.chars().count() {
-                        let bbox = recognized.bbox;
-                        segments[seg_id].text = Some(recognized);
-                        tr.active.as_mut().unwrap().bbox = bbox;
-                    }
-                    let act = tr.active.as_mut().unwrap();
-                    act.confirmed_sig = curr_sig;
-                    act.last_verified_time = ctx.frame_time;
-                    segments[seg_id].end = ctx.frame_time.max(start + 0.04);
-                    tr.last_active_time = ctx.frame_time;
-                    tr.ring_len = 0;
-                    handled = true;
-                } else if looks_like_different_subtitle(
-                    &existing_text,
-                    &recognized,
-                    prev_bbox,
-                    recognized.bbox,
-                ) {
-                    let prev_act = tr.active.take().unwrap();
-                    let (off_idx, off_time) = locate_compensated_offset(
-                        &mut tr.ring,
-                        tr.ring_len,
-                        &confirmed_clone,
-                        tr.last_active_time,
-                        prev_bbox,
-                        ctx.live_frame_dur,
-                        prev_act.start + 0.04,
-                    );
-                    segments[prev_act.seg_id].end = off_time;
-                    tr.prev_seg_end = off_time;
-                    let active_bbox = recognized.bbox;
-                    let onset_time = locate_transition_onset(
-                        &mut tr.ring,
-                        tr.ring_len,
-                        off_idx,
-                        off_time,
-                        &curr_sig,
-                        active_bbox,
-                        ctx.live_frame_dur,
-                    );
-                    begin_segment(
-                        a_idx,
-                        tr,
-                        segments,
-                        curr_sig,
-                        active_bbox,
-                        Some(recognized),
-                        onset_time,
-                        false,
-                        active_bbox,
-                        ctx,
-                    );
-                    tr.ring_len = 0;
-                    handled = true;
-                } else {
-                    // Same visual line with OCR jitter; keep the stable reading and retry later.
-                    let act = tr.active.as_mut().unwrap();
-                    act.last_verified_time = ctx.frame_time;
-                    segments[seg_id].end = ctx.frame_time.max(start + 0.04);
-                    tr.last_active_time = ctx.frame_time;
-                    handled = true;
-                }
+            let existing_text = segments[seg_id]
+                .text
+                .as_ref()
+                .map(|r| r.text.clone())
+                .unwrap_or_default();
+            let same_key =
+                canonical_text_key(&existing_text) == canonical_text_key(&recognized.text);
+            record_reading(tr, segments, &recognized);
+            let act = tr.active.as_mut().unwrap();
+            act.last_verified_time = ctx.frame_time;
+            if same_key {
+                act.confirmed_sig = curr_sig;
+                act.confirmed_time = ctx.frame_time;
+                tr.ring_len = 0;
+            }
+            segments[seg_id].end = ctx.frame_time.max(start + 0.04);
+            tr.last_active_time = ctx.frame_time;
+            handled = true;
         }
         if !handled {
             let act = tr.active.as_mut().unwrap();
@@ -613,16 +713,35 @@ fn handle_steady_active_line(
         return Ok(());
     }
 
-    let fade_out_match = !needs_text
-        && trimmed.is_some()
-        && (FADE_OUT_ENTER_MIN_OPACITY..=FADE_OUT_MAX_OPACITY).contains(&fade_alpha);
-    if fade_out_match {
+    if trimmed.is_some()
+        && tpl_correlation >= FADE_MATCH_CORRELATION
+        && tpl_opacity >= FADE_MIN_OPACITY
+    {
+        let confirmed_time = tr.active.as_ref().unwrap().confirmed_time;
+        if tpl_opacity <= FADE_OUT_MAX_OPACITY
+            && recent_opacity_fading(
+                &mut tr.ring[..tr.ring_len],
+                &confirmed_clone,
+                prev_bbox,
+                tpl_opacity,
+                confirmed_time,
+            )
+        {
+            let act = tr.active.as_mut().unwrap();
+            segments[act.seg_id].end = ctx.frame_time.max(act.start + 0.04);
+            act.fade = ActiveFade::Out {
+                last_alpha: tpl_opacity,
+                started_time: ctx.frame_time,
+            };
+            tr.last_active_time = ctx.frame_time;
+            return Ok(());
+        }
+        // The binary presence check flickered on moving background but the template still matches:
+        // keep the line and refresh its reference signature for subsequent checks.
         let act = tr.active.as_mut().unwrap();
+        act.confirmed_sig = curr_sig;
+        act.confirmed_time = ctx.frame_time;
         segments[act.seg_id].end = ctx.frame_time.max(act.start + 0.04);
-        act.fade = ActiveFade::Out {
-            last_alpha: fade_alpha,
-            started_time: ctx.frame_time,
-        };
         tr.last_active_time = ctx.frame_time;
         return Ok(());
     }
@@ -643,14 +762,6 @@ fn handle_steady_active_line(
     tr.prev_seg_end = off_time;
 
     if let Some((_tx, _tw, fallback_bbox)) = trimmed {
-        let off_sig = if off_idx < tr.ring_len {
-            tr.ring[off_idx].ensure_signature().clone()
-        } else {
-            curr_sig.clone()
-        };
-        let sub_count = tr.ring_len.saturating_sub(off_idx);
-        let fade_in = sub_count >= 4
-            && detect_fade_in_ramp(&mut tr.ring[off_idx..], sub_count, &off_sig, fallback_bbox);
         let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
         let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
         let onset_time = locate_transition_onset(
@@ -670,8 +781,6 @@ fn handle_steady_active_line(
             fallback_bbox,
             recognized,
             onset_time,
-            fade_in,
-            fallback_bbox,
             ctx,
         );
     } else {

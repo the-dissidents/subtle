@@ -106,9 +106,11 @@ fn combine_multi_anchor_cues(mut per_anchor: Vec<Vec<FinalSrtCue>>) -> Vec<Final
             let overlap = (top.end.min(bot.end) - top.start.max(bot.start)).max(0.0);
             let bot_dur = (bot.end - bot.start).max(0.04);
             let min_dur = top_dur.min(bot_dur);
+            let max_dur = top_dur.max(bot_dur);
+            let tolerance = 0.65_f64.max(max_dur * 0.30);
             if overlap >= min_dur * 0.55
-                && (top.start - bot.start).abs() <= 0.65
-                && (top.end - bot.end).abs() <= 0.65
+                && (top.start - bot.start).abs() <= tolerance
+                && (top.end - bot.end).abs() <= tolerance
             {
                 matched_bi = Some(bi);
                 break;

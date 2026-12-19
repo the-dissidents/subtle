@@ -64,7 +64,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             path: PathBuf::new(),
-            language: "multi".to_string(),
+            language: "auto".to_string(),
             start_time: None,
             end_time: None,
             roi: OcrRoi {
@@ -210,7 +210,7 @@ fn print_help() {
          Options:\n\
            --start <sec>        Scan start time\n\
            --end <sec>          Scan end time\n\
-           --lang <tag>         OCR language tag (default: multi)\n\
+           --lang <tag>         OCR language tag (default: auto)\n\
            --roi x,y,w,h        Manual ROI for tracking/fallback (default: 0.08,0.78,0.84,0.18)\n\
            --manual             Disable automatic anchor detection\n\
            --auto               Enable automatic anchor detection (default)\n\

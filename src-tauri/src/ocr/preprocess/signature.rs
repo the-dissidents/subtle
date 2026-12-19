@@ -424,23 +424,11 @@ pub fn check_active_subtitle_presence(
         && ((exact_stroke_xor as f32) / (exact_stroke_union as f32)) > 0.52
         && presence_score < 0.72;
 
-    // Detect if a new subtitle line/word appeared OUTSIDE `bbox`
-    let mut outside_new_glyphs = 0u32;
-    let mut outside_cells = 0u32;
-    for y in 0..gh {
-        for x in 0..gw {
-            if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
-                continue;
-            }
-            outside_cells += 1;
-            let idx = y * gw + x;
-            if curr.glyph_mask[idx] != 0 && !has_neighbor_one(&confirmed.glyph_mask, gw, gh, x, y) {
-                outside_new_glyphs += 1;
-            }
-        }
-    }
-    let outside_burst = outside_new_glyphs >= 12
-        && ((outside_new_glyphs as f32) / (outside_cells.max(1) as f32)) >= 0.004;
+    // Detect if a substantial part of the current glyph geometry is new (a replacement line).
+    let unmatched_glyphs = curr_glyphs.saturating_sub(matched_curr_g);
+    let outside_burst = curr_glyphs >= 8
+        && unmatched_glyphs >= 6
+        && (unmatched_glyphs as f32) >= (curr_glyphs as f32) * 0.35;
 
     let unchanged = presence_score >= 0.58 && !text_mutated_in_place && !outside_burst;
     ActivePresence {
@@ -487,6 +475,97 @@ pub fn bbox_highpass_energy(sig: &RoiSignature, bbox: GridBBox) -> f32 {
     } else {
         sum / count as f32
     }
+}
+
+/// Continuous fade estimate of `candidate` against a full-opacity subtitle template.
+/// Compares high-pass (Laplacian) luma on the template's high-contrast cells so slow opacity ramps
+/// remain observable after binary glyph/stroke masks have already disappeared.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct TemplateFadeEstimate {
+    /// Projection magnitude onto the template's high-pass luma (`~1.0` at full opacity).
+    pub opacity: f32,
+    /// Spatial correlation between candidate and template high-pass textures.
+    pub correlation: f32,
+}
+
+/// Estimates the fade opacity/correlation of `candidate` relative to a peak `template` signature.
+/// Returns `None` when the signatures are incompatible or there are too few template cells.
+pub fn estimate_template_fade(
+    template: &RoiSignature,
+    bbox: GridBBox,
+    candidate: &RoiSignature,
+) -> Option<TemplateFadeEstimate> {
+    let gw = template.grid_w as usize;
+    let gh = template.grid_h as usize;
+    if gw < 3
+        || gh < 3
+        || template.grid_w != candidate.grid_w
+        || template.grid_h != candidate.grid_h
+        || template.luma.len() < gw * gh
+        || candidate.luma.len() < template.luma.len()
+    {
+        return None;
+    }
+    let x0 = (bbox.gx0 as usize).clamp(1, gw.saturating_sub(1));
+    let y0 = (bbox.gy0 as usize).clamp(1, gh.saturating_sub(1));
+    let x1 = (bbox.gx1 as usize).clamp(x0, gw.saturating_sub(1));
+    let y1 = (bbox.gy1 as usize).clamp(y0, gh.saturating_sub(1));
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+
+    // Select only cells that stand out from the bbox's average luma in the full-opacity template.
+    // This isolates the subtitle strokes from background texture, which otherwise keeps a
+    // spurious correlation floor after the text has faded away.
+    let mut luma_sum = 0.0f64;
+    let mut luma_sq = 0.0f64;
+    let mut count = 0u64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let value = f64::from(template.luma[y * gw + x]);
+            luma_sum += value;
+            luma_sq += value * value;
+            count += 1;
+        }
+    }
+    if count < 6 {
+        return None;
+    }
+    let mean = luma_sum / count as f64;
+    let variance = (luma_sq / count as f64 - mean * mean).max(0.0);
+    let deviation_threshold = (variance.sqrt() * 0.75).max(18.0) as f32;
+
+    let mut dot = 0.0f32;
+    let mut template_sq = 0.0f32;
+    let mut candidate_sq = 0.0f32;
+    let mut cells = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let idx = y * gw + x;
+            let template_luma = f32::from(template.luma[idx]);
+            if (template_luma - mean as f32).abs() < deviation_threshold {
+                continue;
+            }
+            let ht = luma_highpass(template, idx, gw);
+            if ht.abs() < 4.0 {
+                continue;
+            }
+            let hc = luma_highpass(candidate, idx, gw);
+            dot += ht * hc;
+            template_sq += ht * ht;
+            candidate_sq += hc * hc;
+            cells += 1;
+        }
+    }
+    if cells < 6 || template_sq <= f32::EPSILON || candidate_sq <= f32::EPSILON {
+        return None;
+    }
+    let correlation = dot / (template_sq * candidate_sq).sqrt();
+    let opacity = (dot / template_sq).clamp(0.0, 2.0);
+    Some(TemplateFadeEstimate {
+        opacity,
+        correlation,
+    })
 }
 
 /// Counts newly emerged foreground glyph-core cells in `curr` that were NOT present near the
