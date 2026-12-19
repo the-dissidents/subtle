@@ -9,42 +9,6 @@ use crate::ocr::preprocess::{
 
 use super::{IDLE_MAD_THRESH, IDLE_OVERLAP_SLOTS, IDLE_XOR_THRESH, RoiSlot};
 
-/// Binary-searches `slots[..count]` while an active subtitle is tracked to pinpoint the exact
-/// millisecond frame where the confirmed subtitle inside `bbox` vanished or mutated.
-pub(super) fn binary_search_active_change_slot(
-    slots: &mut [RoiSlot],
-    count: usize,
-    confirmed_sig: &RoiSignature,
-    bbox: GridBBox,
-) -> usize {
-    if count <= 1 {
-        return 0;
-    }
-
-    let end_sig = slots[count - 1].ensure_signature().clone();
-    let end_presence = check_active_subtitle_presence(confirmed_sig, bbox, &end_sig);
-    let cut_score = if end_presence.unchanged {
-        0.58
-    } else {
-        (0.5 * (0.82 + end_presence.presence_score)).clamp(0.42, 0.58)
-    };
-
-    let mut lo = 0usize;
-    let mut hi = count - 1;
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let mid_sig = slots[mid].ensure_signature();
-        let mid_pres = check_active_subtitle_presence(confirmed_sig, bbox, mid_sig);
-        let changed = !mid_pres.unchanged || mid_pres.presence_score < cut_score;
-        if changed {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    lo
-}
-
 /// Continuous `[0.0, 1.0]` estimator of how much of the confirmed subtitle inside `bbox` (`full_sig`)
 /// has already materialized in `candidate` relative to `idle_anchor`:
 /// - Combines a 2D patch-correlated least-squares luminance projection (linearly sensitive down to
@@ -205,14 +169,8 @@ pub(super) fn binary_search_idle_onset_slot(
 
 /// Minimum high-pass template correlation for an observation to count as the same line.
 pub(super) const FADE_MATCH_CORRELATION: f32 = 0.50;
-/// Correlation required to enter a fade-out or to treat a full-opacity line as stable.
-pub(super) const FADE_LINE_CORRELATION: f32 = 0.80;
 /// Relative opacity below which a line is invisible.
 pub(super) const FADE_MIN_OPACITY: f32 = 0.02;
-/// Relative opacity above which a line is still at full plateau.
-pub(super) const FADE_OUT_MAX_OPACITY: f32 = 0.85;
-/// Upper bound for following a fade-out before forcing closure.
-pub(super) const FADE_MAX_DURATION_SEC: f64 = 4.0;
 
 /// Locates the compensated end of a fade-out from the ring history using the high-pass template
 /// opacity/correlation estimate.
@@ -393,40 +351,6 @@ pub(super) fn locate_compensated_onset(
     };
 
     (split_idx, compensated.min(raw_t1).max(0.0))
-}
-
-/// Locates the exact active-subtitle disappearance slot and removes right-endpoint sampling bias
-/// so `entry.end` sits cleanly in `(t_last_present, t_first_absent]`.
-pub(super) fn locate_compensated_offset(
-    slots: &mut [RoiSlot],
-    count: usize,
-    confirmed_sig: &RoiSignature,
-    last_active_time: f64,
-    bbox: GridBBox,
-    frame_dur: f64,
-    min_allowed_time: f64,
-) -> (usize, f64) {
-    if count == 0 {
-        return (0, min_allowed_time.max(0.0));
-    }
-
-    let split_idx = binary_search_active_change_slot(slots, count, confirmed_sig, bbox);
-    let raw_t1 = slots[split_idx].time;
-    let eff_fd = frame_dur.clamp(0.008, 0.085);
-
-    let has_valid_t0 = split_idx > 0 || (last_active_time.is_finite() && last_active_time < raw_t1);
-    if !has_valid_t0 {
-        return (split_idx, raw_t1.max(min_allowed_time));
-    }
-
-    let t0 = if split_idx > 0 {
-        slots[split_idx - 1].time
-    } else {
-        last_active_time
-    };
-    let gap = (raw_t1 - t0).clamp(0.0, 4.0 * eff_fd);
-    let compensated = (raw_t1 - 0.5 * gap).max(t0 + 0.002).max(min_allowed_time);
-    (split_idx, compensated.min(raw_t1))
 }
 
 /// Retains a small zero-copy sliding tail (`IDLE_OVERLAP_SLOTS - 1` frames) across idle coarse steps

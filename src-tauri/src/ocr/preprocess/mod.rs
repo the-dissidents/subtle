@@ -13,5 +13,5 @@ pub use roi::{RoiExtractor, compute_pixel_roi};
 pub use signature::{
     GridBBox, RoiSignature, bbox_highpass_energy, check_active_subtitle_presence,
     compute_signature, count_emerged_glyph_cells, diff_signatures, estimate_template_fade,
-    lines_to_grid_bbox,
+    glyph_presence_ratio, lines_to_grid_bbox,
 };

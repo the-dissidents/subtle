@@ -323,6 +323,48 @@ pub struct ActivePresence {
     pub unchanged: bool,
 }
 
+/// Fraction of the template's foreground glyph cells that still have a glyph cell within ±1 cell
+/// in `curr`. Background texture changes add/remove unrelated glyph cells but do not erase the
+/// stationary subtitle glyph geometry, so this is a simple motion-robust line identity check.
+pub fn glyph_presence_ratio(
+    template: &RoiSignature,
+    bbox: GridBBox,
+    curr: &RoiSignature,
+) -> f32 {
+    if template.grid_w == 0
+        || template.grid_w != curr.grid_w
+        || template.grid_h != curr.grid_h
+        || template.glyph_mask.len() != curr.glyph_mask.len()
+    {
+        return 0.0;
+    }
+    let gw = template.grid_w as usize;
+    let gh = template.grid_h as usize;
+    let x0 = (bbox.gx0 as usize).min(gw);
+    let y0 = (bbox.gy0 as usize).min(gh);
+    let x1 = (bbox.gx1 as usize).clamp(x0, gw);
+    let y1 = (bbox.gy1 as usize).clamp(y0, gh);
+    let mut total = 0u32;
+    let mut matched = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let idx = y * gw + x;
+            if template.glyph_mask[idx] == 0 {
+                continue;
+            }
+            total += 1;
+            if has_neighbor_one(&curr.glyph_mask, gw, gh, x, y) {
+                matched += 1;
+            }
+        }
+    }
+    if total == 0 {
+        0.0
+    } else {
+        matched as f32 / total as f32
+    }
+}
+
 /// Evaluates whether a previously OCR-confirmed subtitle (`confirmed` frozen reference signature
 /// inside tight `bbox`) is still present and unchanged in `curr`, immune to unrelated background
 /// edges elsewhere in the wide ROI and immune to slow fade-out drift.

@@ -57,10 +57,12 @@ fn binary_search_pinpoints_exact_millisecond_onset_and_offset_even_on_textured_b
     let mut offset_slots: Vec<RoiSlot> = (0..10)
         .map(|i| make_textured_slot(2.0 + f64::from(i) * 0.040, i < 4))
         .collect();
-    let offset_idx =
-        binary_search_active_change_slot(&mut offset_slots, 10, &confirmed_sig, bbox);
-    assert_eq!(offset_idx, 4);
-    assert!((offset_slots[offset_idx].time - 2.160).abs() < 1e-6);
+    let end_time =
+        estimate_fade_out_end(&mut offset_slots, 10, &confirmed_sig, bbox).unwrap();
+    assert!(
+        (end_time - 2.160).abs() < 0.025,
+        "expected offset near 2.160, got {end_time:.4}"
+    );
 }
 
 #[test]
