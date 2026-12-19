@@ -32,7 +32,7 @@ fn make_textured_slot(time: f64, with_short_sub: bool) -> RoiSlot {
 }
 
 #[test]
-fn binary_search_pinpoints_exact_millisecond_onset_and_offset_even_on_textured_background() {
+fn onset_and_end_pinpoint_frames_on_textured_background() {
     let mut onset_slots: Vec<RoiSlot> = (0..10)
         .map(|i| make_textured_slot(1.0 + f64::from(i) * 0.040, i >= 6))
         .collect();
@@ -396,17 +396,17 @@ fn resolves_and_validates_time_range() {
 
 #[test]
 fn combines_wrapped_line_tracks_with_offset_fade_timings() {
-    let top = vec![FinalSrtCue {
+    let top = vec![SrtCue {
         start: 10.0,
         end: 20.0,
         text: "top line".to_string(),
     }];
-    let bottom = vec![FinalSrtCue {
+    let bottom = vec![SrtCue {
         start: 8.7,
         end: 19.9,
         text: "bottom line".to_string(),
     }];
-    let combined = combine_multi_anchor_cues(vec![top, bottom]);
+    let combined = combine_anchor_tracks(vec![top, bottom]);
     assert_eq!(combined.len(), 1);
     assert_eq!(combined[0].text, "top line\nbottom line");
     assert!((combined[0].start - 8.7).abs() < 1e-9);

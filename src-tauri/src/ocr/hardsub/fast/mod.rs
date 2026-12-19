@@ -13,14 +13,14 @@ use crate::media::{accel, demux, units};
 use crate::ocr::{
     OcrAnchor, OcrEvent, OcrRoi,
     engine::OcrSession,
-    postprocess::{self, FinalSrtCue, RawOcrCue},
+    postprocess::{self, SrtCue, RawCue},
     preprocess::{
         GrayBuffer, RoiExtractor, RoiSignature, compute_pixel_roi, detect_subtitle_line,
     },
 };
 
 use super::{
-    MIN_RING_SLOT_INTERVAL_SEC, RING_CAP, RoiSlot, ScanWindow, combine_multi_anchor_cues,
+    MIN_RING_SLOT_INTERVAL_SEC, RING_CAP, RoiSlot, ScanWindow, combine_anchor_tracks,
 };
 mod roi_ocr;
 mod state;
@@ -112,7 +112,6 @@ pub(super) fn run_anchor_fast_pipeline(
                 ring_len: 0,
                 idle_anchor_sig: RoiSignature::default(),
                 last_idle_time: f64::NEG_INFINITY,
-                last_active_time: f64::NEG_INFINITY,
                 prev_seg_end: window.t_start,
                 has_anchor: false,
                 active: None,
@@ -302,10 +301,10 @@ pub(super) fn run_anchor_fast_pipeline(
     }
 
     let total_segments = segments.len();
-    let mut per_anchor_raw: Vec<Vec<RawOcrCue>> = vec![Vec::new(); anchors.len()];
+    let mut per_anchor_raw: Vec<Vec<RawCue>> = vec![Vec::new(); anchors.len()];
     for seg in segments {
         if let Some(recognized) = seg.text {
-            per_anchor_raw[seg.anchor_idx].push(RawOcrCue {
+            per_anchor_raw[seg.anchor_idx].push(RawCue {
                 start: seg.start,
                 end: seg.end,
                 text: recognized.text,
@@ -313,13 +312,13 @@ pub(super) fn run_anchor_fast_pipeline(
             });
         }
     }
-    let per_anchor_final: Vec<Vec<FinalSrtCue>> = per_anchor_raw
+    let per_anchor_final: Vec<Vec<SrtCue>> = per_anchor_raw
         .into_iter()
         .map(|cues| postprocess::merge_and_filter_cues(cues, confidence_threshold))
         .collect();
 
     let per_anchor_counts: Vec<usize> = per_anchor_final.iter().map(Vec::len).collect();
-    let final_cues = combine_multi_anchor_cues(per_anchor_final);
+    let final_cues = combine_anchor_tracks(per_anchor_final);
     let count = final_cues.len();
     info!(
         "hardsub: fast pipeline summary segments={} valid_slices={} per_anchor_cues={:?} final_cues={} elapsed={:.2}s",

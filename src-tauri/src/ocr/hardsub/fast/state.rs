@@ -7,7 +7,7 @@ use tauri::ipc::Channel;
 use crate::ocr::{
     OcrEvent,
     engine::OcrSession,
-    postprocess::canonical_text_key,
+    postprocess::normalized_text_key,
     preprocess::{
         GLYPH_MATCH_RECALL, GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
         count_emerged_glyph_cells, compare_signatures, estimate_template_match,
@@ -16,7 +16,8 @@ use crate::ocr::{
 };
 
 use super::super::{
-    IDLE_CHANGE_MAD_THRESHOLD, IDLE_CHANGE_STROKE_XOR_THRESHOLD, MAX_UNVERIFIED_SPAN_SEC, RoiSlot, ScanWindow,
+    IDLE_CHANGE_MAD_THRESHOLD, IDLE_CHANGE_STROKE_XOR_THRESHOLD, MAX_UNVERIFIED_SPAN_SEC, RoiSlot,
+    ScanWindow,
 };
 use super::super::tracking::{
     TEMPLATE_MATCH_CORRELATION, TEMPLATE_MIN_OPACITY, estimate_line_end_time,
@@ -70,7 +71,6 @@ pub(super) struct AnchorTracker {
     pub(super) ring_len: usize,
     pub(super) idle_anchor_sig: RoiSignature,
     pub(super) last_idle_time: f64,
-    pub(super) last_active_time: f64,
     pub(super) prev_seg_end: f64,
     pub(super) has_anchor: bool,
     pub(super) active: Option<ActiveLineState>,
@@ -145,7 +145,7 @@ fn record_reading_string(
     if trimmed.is_empty() {
         return;
     }
-    let key = canonical_text_key(trimmed);
+    let key = normalized_text_key(trimmed);
     let Some(act) = tr.active.as_mut() else {
         return;
     };
@@ -217,7 +217,6 @@ fn begin_segment(
         end: ctx.frame_time.max(onset_time + 0.04),
         text: recognized,
     });
-    tr.last_active_time = ctx.frame_time;
     tr.active = Some(ActiveLineState {
         seg_id,
         start: onset_time,
@@ -259,8 +258,7 @@ fn handle_initial_anchor(
             end: ctx.frame_time + dur,
             text: recognized,
         });
-        tr.last_active_time = ctx.frame_time;
-        tr.active = Some(ActiveLineState {
+            tr.active = Some(ActiveLineState {
             seg_id,
             start: ctx.frame_time,
             template_sig: curr_sig,
@@ -362,7 +360,6 @@ fn handle_active(
         )
     };
     segments[seg_id].end = ctx.frame_time.max(start + 0.04);
-    tr.last_active_time = ctx.frame_time;
 
     if needs_text {
         if line_bbox.is_some() {

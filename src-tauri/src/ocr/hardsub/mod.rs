@@ -12,7 +12,7 @@ use crate::media::demux;
 use crate::ocr::{
     OcrAnchor, OcrEvent, OcrRoi,
     engine::OcrSession,
-    postprocess::FinalSrtCue,
+    postprocess::SrtCue,
     preprocess::{GrayBuffer, RoiSignature, compute_signature},
     resolve_time_range,
 };
@@ -50,9 +50,9 @@ impl ScanWindow {
 /// Maximum seconds an active subtitle segment may go without OCR verification.
 const MAX_UNVERIFIED_SPAN_SEC: f64 = 1.25;
 /// MAD threshold (`0..255`) for idle-state onset detection.
-const IDLE_MAD_THRESH: f32 = 8.0;
+const IDLE_CHANGE_MAD_THRESHOLD: f32 = 8.0;
 /// Stroke-mask XOR threshold (`0..1`) for idle-state onset detection.
-const IDLE_XOR_THRESH: f32 = 0.014;
+const IDLE_CHANGE_STROKE_XOR_THRESHOLD: f32 = 0.014;
 /// Minimum spacing between frames buffered into the transition ring (`~31 fps` = frame-exact on
 /// 23.976 / 24 / 25 / 29.97 / 30 fps videos, and 33ms spacing skipping 50% of VRAM transfers on 60fps).
 /// Checked on `AVFrame::pts()` BEFORE GPU->CPU `HardwareDecoder::transfer_frame` with zero extra OCR!
@@ -83,7 +83,7 @@ impl RoiSlot {
 
 
 /// Combines consolidated cues from 1 or 2 vertical `OcrAnchor` tracks (e.g. bilingual top + bottom lines).
-fn combine_multi_anchor_cues(mut per_anchor: Vec<Vec<FinalSrtCue>>) -> Vec<FinalSrtCue> {
+fn combine_anchor_tracks(mut per_anchor: Vec<Vec<SrtCue>>) -> Vec<SrtCue> {
     if per_anchor.is_empty() {
         return Vec::new();
     }
@@ -94,7 +94,7 @@ fn combine_multi_anchor_cues(mut per_anchor: Vec<Vec<FinalSrtCue>>) -> Vec<Final
     let top_track = std::mem::take(&mut per_anchor[0]);
     let bot_track = std::mem::take(&mut per_anchor[1]);
     let mut used_bot = vec![false; bot_track.len()];
-    let mut combined: Vec<FinalSrtCue> = Vec::with_capacity(top_track.len() + bot_track.len());
+    let mut combined: Vec<SrtCue> = Vec::with_capacity(top_track.len() + bot_track.len());
 
     for top in top_track {
         let top_dur = (top.end - top.start).max(0.04);
@@ -125,7 +125,7 @@ fn combine_multi_anchor_cues(mut per_anchor: Vec<Vec<FinalSrtCue>>) -> Vec<Final
             } else {
                 format!("{}\n{}", top.text, bot.text)
             };
-            combined.push(FinalSrtCue {
+            combined.push(SrtCue {
                 start: top.start.min(bot.start),
                 end: top.end.max(bot.end),
                 text,
@@ -144,7 +144,7 @@ fn combine_multi_anchor_cues(mut per_anchor: Vec<Vec<FinalSrtCue>>) -> Vec<Final
     combined.sort_by(|a, b| a.start.total_cmp(&b.start));
 
     // Resolve any minor timestamp overlaps after merging tracks
-    let mut clean: Vec<FinalSrtCue> = Vec::with_capacity(combined.len());
+    let mut clean: Vec<SrtCue> = Vec::with_capacity(combined.len());
     for item in combined {
         let mut start = item.start;
         if let Some(prev) = clean.last_mut()
@@ -159,7 +159,7 @@ fn combine_multi_anchor_cues(mut per_anchor: Vec<Vec<FinalSrtCue>>) -> Vec<Final
             }
         }
         if item.end > start + 0.03 {
-            clean.push(FinalSrtCue {
+            clean.push(SrtCue {
                 start,
                 end: item.end,
                 text: item.text,

@@ -15,7 +15,7 @@ use crate::media::{demux, units};
 use super::{
     OcrEvent,
     engine::OcrSession,
-    postprocess::{self, RawOcrCue},
+    postprocess::{self, RawCue},
     preprocess::{GrayBuffer, RawBitmapRect, prepare_bitmap_rects},
     resolve_time_range,
 };
@@ -40,7 +40,7 @@ pub fn run_vobsub_ocr(
     path: &Path,
     subtitle_stream_index: usize,
     language: &str,
-    similarity_threshold: f64,
+    _similarity_threshold: f64,
     confidence_threshold: f32,
     start_time: Option<f64>,
     end_time: Option<f64>,
@@ -76,7 +76,7 @@ pub fn run_vobsub_ocr(
         t_start,
         effective_end,
         language,
-        similarity_threshold,
+        _similarity_threshold,
         confidence_threshold
     );
     let effective_span = (effective_end - t_start).max(0.1);
@@ -102,7 +102,7 @@ pub fn run_vobsub_ocr(
     })?;
 
     let mut prepared_buf = GrayBuffer::with_capacity(512 * 160);
-    let mut raw_cues: Vec<RawOcrCue> = Vec::new();
+    let mut raw_cues: Vec<RawCue> = Vec::new();
     let mut open_ended_cue_idx: Option<usize> = None;
     let task_start = Instant::now();
     let mut last_report = Instant::now();
@@ -301,7 +301,7 @@ pub fn run_vobsub_ocr(
         let start_sec = clamped_start;
 
         let idx = raw_cues.len();
-        raw_cues.push(RawOcrCue {
+        raw_cues.push(RawCue {
             start: start_sec,
             end: end_sec,
             text: ocr_out.text,
@@ -343,7 +343,6 @@ pub fn run_vobsub_ocr(
     raw_cues.retain(|c| c.end > t_start + 0.03);
 
     let raw_cue_count = raw_cues.len();
-    let _ = similarity_threshold;
     let (srt, count) =
         postprocess::finalize_cues_to_srt(raw_cues, confidence_threshold);
     info!(

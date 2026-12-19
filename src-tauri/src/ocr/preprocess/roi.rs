@@ -52,6 +52,36 @@ fn expand_limited_luma(y: u8) -> u8 {
     ((v * 255 + 109) / 219).min(255) as u8
 }
 
+#[inline]
+fn yuv_to_rgb(y: i32, d: i32, e: i32, full_range: bool) -> (i32, i32, i32) {
+    if full_range {
+        (
+            (256 * y + 359 * e + 128) >> 8,
+            (256 * y - 88 * d - 183 * e + 128) >> 8,
+            (256 * y + 454 * d + 128) >> 8,
+        )
+    } else {
+        let c = (y - 16).max(0) * 298;
+        (
+            (c + 459 * e + 128) >> 8,
+            (c - 55 * d - 136 * e + 128) >> 8,
+            (c + 541 * d + 128) >> 8,
+        )
+    }
+}
+
+#[inline]
+fn enhance_channel(value: i32, high_contrast: bool) -> u8 {
+    let clamped = value.clamp(0, 255) as u32;
+    if !high_contrast {
+        clamped as u8
+    } else if clamped < 88 {
+        ((clamped * 36) / 88) as u8
+    } else {
+        (36 + ((clamped - 88) * 219) / (255 - 88)).min(255) as u8
+    }
+}
+
 /// Extracts ROI grayscale slices during fast frame-difference scanning (zero full-frame swscale
 /// for 8-bit YUV/NV12), and extracts padded 3-channel RGB ROI crops on demand when OCR is triggered.
 pub struct RoiExtractor {
@@ -179,18 +209,6 @@ impl RoiExtractor {
         let dst_buf = out_rgb.as_mut();
         dst_buf.fill(16);
 
-        #[inline]
-        fn enhance_channel(v: i32, hc: bool) -> u8 {
-            let clamped = v.clamp(0, 255) as u32;
-            if !hc {
-                clamped as u8
-            } else if clamped < 88 {
-                ((clamped * 36) / 88) as u8
-            } else {
-                (36 + ((clamped - 88) * 219) / (255 - 88)).min(255) as u8
-            }
-        }
-
         let fmt = decoded.format();
         let is_jpeg_range = matches!(
             fmt,
@@ -229,20 +247,7 @@ impl RoiExtractor {
                         let y_val = i32::from(y_row[sx]);
                         let d = i32::from(u_row[sx >> ss_x]) - 128;
                         let e = i32::from(v_row[sx >> ss_x]) - 128;
-                        let (r, g, b) = if is_jpeg_range {
-                            (
-                                (256 * y_val + 359 * e + 128) >> 8,
-                                (256 * y_val - 88 * d - 183 * e + 128) >> 8,
-                                (256 * y_val + 454 * d + 128) >> 8,
-                            )
-                        } else {
-                            let c = (y_val - 16).max(0) * 298;
-                            (
-                                (c + 459 * e + 128) >> 8,
-                                (c - 55 * d - 136 * e + 128) >> 8,
-                                (c + 541 * d + 128) >> 8,
-                            )
-                        };
+                        let (r, g, b) = yuv_to_rgb(y_val, d, e, is_jpeg_range);
                         let di = (cx as usize) * 3;
                         dst_row[di] = enhance_channel(r, high_contrast);
                         dst_row[di + 1] = enhance_channel(g, high_contrast);
@@ -277,20 +282,7 @@ impl RoiExtractor {
                         };
                         let d = i32::from(u_raw) - 128;
                         let e = i32::from(v_raw) - 128;
-                        let (r, g, b) = if is_jpeg_range {
-                            (
-                                (256 * y_val + 359 * e + 128) >> 8,
-                                (256 * y_val - 88 * d - 183 * e + 128) >> 8,
-                                (256 * y_val + 454 * d + 128) >> 8,
-                            )
-                        } else {
-                            let c = (y_val - 16).max(0) * 298;
-                            (
-                                (c + 459 * e + 128) >> 8,
-                                (c - 55 * d - 136 * e + 128) >> 8,
-                                (c + 541 * d + 128) >> 8,
-                            )
-                        };
+                        let (r, g, b) = yuv_to_rgb(y_val, d, e, is_jpeg_range);
                         let di = (cx as usize) * 3;
                         dst_row[di] = enhance_channel(r, high_contrast);
                         dst_row[di + 1] = enhance_channel(g, high_contrast);

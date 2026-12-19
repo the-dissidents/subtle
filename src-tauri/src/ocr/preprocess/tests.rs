@@ -98,7 +98,7 @@ fn signature_keeps_static_outlined_subtitle_unified_under_background_motion() {
 }
 
 #[test]
-fn local_bbox_presence_detects_short_subtitle_disappearance_despite_busy_static_background() {
+fn glyph_presence_ratio_detects_short_subtitle_disappearance_despite_busy_static_background() {
     let mut busy_bg = GrayBuffer::default();
     busy_bg.resize_fill(320, 96, 60);
     // Paint heavy static high-contrast background clutter on left & right sides of ROI
@@ -148,7 +148,7 @@ fn local_bbox_presence_detects_short_subtitle_disappearance_despite_busy_static_
 }
 
 #[test]
-fn anchor_line_horizontal_trim_crops_tightly_and_skips_empty_lines() {
+fn detect_subtitle_line_prunes_edges_and_rejects_mesh_textures() {
     let mut blank_line = GrayBuffer::default();
     blank_line.resize_fill(800, 48, 50);
     let mut blank_sig = RoiSignature::default();

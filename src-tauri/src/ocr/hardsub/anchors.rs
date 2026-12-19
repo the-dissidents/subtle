@@ -45,219 +45,240 @@ pub(super) fn cluster_boxes_into_anchors(boxes: &[ProbedBox], probed_frames: usi
     if boxes.is_empty() || probed_frames == 0 {
         return Vec::new();
     }
+    let filtered = filter_probe_boxes(boxes, probed_frames);
+    let single_line_boxes = split_merged_two_line_boxes(filtered);
+    let mut bands = cluster_vertical_bands(single_line_boxes);
+    if bands.is_empty() {
+        return Vec::new();
+    }
+    bands.sort_by_key(|band| std::cmp::Reverse(band.probe_hits.len()));
+    let chosen = select_anchor_bands(&bands, probed_frames)
+        .into_iter()
+        .map(|idx| build_anchor_candidate(&bands[idx]))
+        .collect();
+    finalize_anchors(chosen)
+}
 
-    // 1. Filter out implausible giant graphics, tiny specks, and static off-center corner logos
-    let mut filtered: Vec<ProbedBox> = Vec::with_capacity(boxes.len());
-    for (i, b) in boxes.iter().enumerate() {
-        if b.height < 0.016 || b.height > 0.30 || b.width < 0.025 || b.width < b.height * 0.5 {
+fn filter_probe_boxes(boxes: &[ProbedBox], probed_frames: usize) -> Vec<ProbedBox> {
+    let mut filtered = Vec::with_capacity(boxes.len());
+    for (i, box_) in boxes.iter().enumerate() {
+        if box_.height < 0.016 || box_.height > 0.30 || box_.width < 0.025 || box_.width < box_.height * 0.5 {
             continue;
         }
-        let cx = b.x + b.width * 0.5;
-        let is_off_center_short = (cx - 0.5).abs() > 0.22 && b.width < 0.24;
+        let center_x = box_.x + box_.width * 0.5;
+        let is_off_center_short = (center_x - 0.5).abs() > 0.22 && box_.width < 0.24;
         if is_off_center_short && probed_frames >= 6 {
-            // Count how many distinct probed keyframes contain an almost identical static box
             let mut same_spot_hits = 0usize;
             for (j, other) in boxes.iter().enumerate() {
                 if i != j
-                    && other.probe_idx != b.probe_idx
-                    && (other.x - b.x).abs() < 0.012
-                    && (other.y - b.y).abs() < 0.010
-                    && (other.width - b.width).abs() < 0.015
+                    && other.probe_idx != box_.probe_idx
+                    && (other.x - box_.x).abs() < 0.012
+                    && (other.y - box_.y).abs() < 0.010
+                    && (other.width - box_.width).abs() < 0.015
                 {
                     same_spot_hits += 1;
                 }
             }
             if (same_spot_hits + 1) * 100 >= probed_frames * 45 {
-                // Static corner TV logo / watermark -> reject!
                 continue;
             }
         }
-        filtered.push(*b);
+        filtered.push(*box_);
     }
+    filtered
+}
 
-    // 2. Estimate the dominant single-line height from the lower-middle height percentile
+fn split_merged_two_line_boxes(filtered: Vec<ProbedBox>) -> Vec<ProbedBox> {
     let mut heights: Vec<f64> = filtered
         .iter()
-        .map(|b| b.height)
-        .filter(|&h| h <= 0.145)
+        .map(|box_| box_.height)
+        .filter(|&height| height <= 0.145)
         .collect();
     if heights.is_empty() {
         return Vec::new();
     }
     heights.sort_by(f64::total_cmp);
-    let h_base = heights[(heights.len() - 1) * 2 / 5].max(1e-4);
+    let base_height = heights[(heights.len() - 1) * 2 / 5].max(1e-4);
 
-    // 3. Decompose merged 2-line boxes into two virtual single-line boxes
-    let mut line_boxes: Vec<ProbedBox> = Vec::with_capacity(filtered.len() + 8);
-    for b in filtered {
-        let ratio = b.height / h_base;
+    let mut line_boxes = Vec::with_capacity(filtered.len() + 8);
+    for box_ in filtered {
+        let ratio = box_.height / base_height;
         if (1.70..=2.75).contains(&ratio) {
-            let half = b.height * 0.5;
-            line_boxes.push(ProbedBox { height: half, ..b });
+            let half = box_.height * 0.5;
+            line_boxes.push(ProbedBox { height: half, ..box_ });
             line_boxes.push(ProbedBox {
-                y: b.y + half,
+                y: box_.y + half,
                 height: half,
-                ..b
+                ..box_
             });
-        } else if ratio < 1.70 && b.height <= 0.145 {
-            line_boxes.push(b);
+        } else if ratio < 1.70 && box_.height <= 0.145 {
+            line_boxes.push(box_);
         }
     }
+    line_boxes
+}
 
-    struct BandCluster {
-        cy_sum: f64,
-        heights: Vec<f64>,
-        min_x: f64,
-        max_x: f64,
-        seen_probes: Vec<usize>,
+struct BandCluster {
+    center_y_sum: f64,
+    heights: Vec<f64>,
+    min_x: f64,
+    max_x: f64,
+    probe_hits: Vec<usize>,
+}
+
+impl BandCluster {
+    fn center_y(&self) -> f64 {
+        self.center_y_sum / (self.heights.len() as f64)
     }
 
-    impl BandCluster {
-        fn center_y(&self) -> f64 {
-            self.cy_sum / (self.heights.len() as f64)
-        }
-        fn median_h(&self) -> f64 {
-            let mut hs = self.heights.clone();
-            hs.sort_by(f64::total_cmp);
-            hs[hs.len() / 2]
-        }
-        fn center_x(&self) -> f64 {
-            0.5 * (self.min_x + self.max_x)
-        }
+    fn median_height(&self) -> f64 {
+        let mut heights = self.heights.clone();
+        heights.sort_by(f64::total_cmp);
+        heights[heights.len() / 2]
     }
 
-    let mut clusters: Vec<BandCluster> = Vec::new();
-    for b in line_boxes {
-        let cy = b.y + b.height * 0.5;
-        let mut best_c: Option<usize> = None;
+    fn center_x(&self) -> f64 {
+        0.5 * (self.min_x + self.max_x)
+    }
+}
+
+fn cluster_vertical_bands(line_boxes: Vec<ProbedBox>) -> Vec<BandCluster> {
+    let mut bands: Vec<BandCluster> = Vec::new();
+    for box_ in line_boxes {
+        let center_y = box_.y + box_.height * 0.5;
+        let mut best_band: Option<usize> = None;
         let mut best_dist = f64::INFINITY;
-
-        for (ci, c) in clusters.iter().enumerate() {
-            let avg_cy = c.center_y();
-            let avg_h = c.heights.iter().sum::<f64>() / (c.heights.len() as f64);
-            let h_ratio = b.height.max(avg_h) / b.height.min(avg_h).max(1e-4);
-            let dy = (cy - avg_cy).abs();
-            if dy <= 0.55 * b.height.min(avg_h) && h_ratio <= 1.70 && dy < best_dist {
+        for (idx, band) in bands.iter().enumerate() {
+            let avg_center_y = band.center_y();
+            let avg_height = band.heights.iter().sum::<f64>() / (band.heights.len() as f64);
+            let height_ratio = box_.height.max(avg_height) / box_.height.min(avg_height).max(1e-4);
+            let dy = (center_y - avg_center_y).abs();
+            if dy <= 0.55 * box_.height.min(avg_height) && height_ratio <= 1.70 && dy < best_dist {
                 best_dist = dy;
-                best_c = Some(ci);
+                best_band = Some(idx);
             }
         }
-
-        if let Some(ci) = best_c {
-            let c = &mut clusters[ci];
-            c.cy_sum += cy;
-            c.heights.push(b.height);
-            c.min_x = c.min_x.min(b.x);
-            c.max_x = c.max_x.max(b.x + b.width);
-            if !c.seen_probes.contains(&b.probe_idx) {
-                c.seen_probes.push(b.probe_idx);
+        if let Some(idx) = best_band {
+            let band = &mut bands[idx];
+            band.center_y_sum += center_y;
+            band.heights.push(box_.height);
+            band.min_x = band.min_x.min(box_.x);
+            band.max_x = band.max_x.max(box_.x + box_.width);
+            if !band.probe_hits.contains(&box_.probe_idx) {
+                band.probe_hits.push(box_.probe_idx);
             }
         } else {
-            clusters.push(BandCluster {
-                cy_sum: cy,
-                heights: vec![b.height],
-                min_x: b.x,
-                max_x: b.x + b.width,
-                seen_probes: vec![b.probe_idx],
+            bands.push(BandCluster {
+                center_y_sum: center_y,
+                heights: vec![box_.height],
+                min_x: box_.x,
+                max_x: box_.x + box_.width,
+                probe_hits: vec![box_.probe_idx],
             });
         }
     }
+    bands
+}
 
-    if clusters.is_empty() {
-        return Vec::new();
-    }
-
-    // 4. Rank clusters by unique keyframe hit count, then pick primary + companion/secondary band
-    clusters.sort_by_key(|cluster| std::cmp::Reverse(cluster.seen_probes.len()));
-    let best_hits = clusters[0].seen_probes.len();
+fn select_anchor_bands(bands: &[BandCluster], probed_frames: usize) -> Vec<usize> {
+    let best_hits = bands[0].probe_hits.len();
     let generic_min_hits = if probed_frames <= 4 {
         1
     } else {
         (best_hits / 4).max(2)
     };
     let companion_min_hits = if probed_frames <= 4 { 1 } else { 2 };
+    let primary_center_y = bands[0].center_y();
+    let primary_height = bands[0].median_height().max(1e-4);
 
-    let p_cy = clusters[0].center_y();
-    let p_h = clusters[0].median_h().max(1e-4);
-
-    // Prefer a line stacked directly above/below the primary band (wrapped 2-line subtitle)
-    let companion = clusters
+    let companion = bands
         .iter()
         .enumerate()
         .skip(1)
-        .filter(|(_, c)| {
-            let dist = (c.center_y() - p_cy).abs();
-            let h_ratio = c.median_h() / p_h;
-            c.seen_probes.len() >= companion_min_hits
-                && (0.75 * p_h..=2.35 * p_h).contains(&dist)
-                && (0.55..=1.50).contains(&h_ratio)
-                && (c.center_x() - 0.5).abs() <= 0.22
+        .filter(|(_, band)| {
+            let dist = (band.center_y() - primary_center_y).abs();
+            let height_ratio = band.median_height() / primary_height;
+            band.probe_hits.len() >= companion_min_hits
+                && (0.75 * primary_height..=2.35 * primary_height).contains(&dist)
+                && (0.55..=1.50).contains(&height_ratio)
+                && (band.center_x() - 0.5).abs() <= 0.22
         })
-        .max_by_key(|(_, c)| c.seen_probes.len())
-        .map(|(i, _)| i);
+        .max_by_key(|(_, band)| band.probe_hits.len())
+        .map(|(idx, _)| idx);
 
     let secondary = companion.or_else(|| {
-        clusters
+        bands
             .iter()
             .enumerate()
             .skip(1)
-            .find(|(_, c)| c.seen_probes.len() >= generic_min_hits)
-            .map(|(i, _)| i)
+            .find(|(_, band)| band.probe_hits.len() >= generic_min_hits)
+            .map(|(idx, _)| idx)
     });
 
-    let mut chosen_idx = vec![0usize];
-    if let Some(si) = secondary {
-        chosen_idx.push(si);
+    let mut chosen = vec![0usize];
+    if let Some(idx) = secondary {
+        chosen.push(idx);
     }
+    chosen
+}
 
-    let mut chosen: Vec<(f64, f64, f64, f64, f64, usize)> = chosen_idx
-        .into_iter()
-        .map(|ci| {
-            let c = &clusters[ci];
-            let cy = c.center_y();
-            let mut hs = c.heights.clone();
-            hs.sort_by(f64::total_cmp);
-            let ref_h = hs[((hs.len() - 1) * 3) / 4];
-            let padded_h = (ref_h * 1.48).clamp(0.038, 0.135);
-            // Expand horizontal range generously so longer future lines are never clipped
-            let x0 = c.min_x.min(0.08).clamp(0.02, 0.45);
-            let x1 = c.max_x.max(0.92).clamp(0.55, 0.98);
-            (cy, padded_h, ref_h, x0, x1, c.seen_probes.len())
-        })
-        .collect();
+struct AnchorCandidate {
+    center_y: f64,
+    height: f64,
+    raw_height: f64,
+    x0: f64,
+    x1: f64,
+    hits: usize,
+}
 
-    // Sort top-to-bottom (e.g. wrapped line 1 above line 2, or bilingual top + bottom)
-    chosen.sort_by(|a, b| a.0.total_cmp(&b.0));
+fn build_anchor_candidate(band: &BandCluster) -> AnchorCandidate {
+    let mut heights = band.heights.clone();
+    heights.sort_by(f64::total_cmp);
+    let raw_height = heights[((heights.len() - 1) * 3) / 4];
+    let height = (raw_height * 1.48).clamp(0.038, 0.135);
+    let x0 = band.min_x.min(0.08).clamp(0.02, 0.45);
+    let x1 = band.max_x.max(0.92).clamp(0.55, 0.98);
+    AnchorCandidate {
+        center_y: band.center_y(),
+        height,
+        raw_height,
+        x0,
+        x1,
+        hits: band.probe_hits.len(),
+    }
+}
 
-    // Prevent vertical overlap between adjacent anchors using the inter-glyph gap seam
-    // (protects taller CJK top line above shorter Latin bottom line from descender clipping)
-    if chosen.len() == 2 {
-        let bottom_of_top = chosen[0].0 + chosen[0].1 * 0.5;
-        let top_of_bot = chosen[1].0 - chosen[1].1 * 0.5;
-        if bottom_of_top > top_of_bot {
-            let raw_bot_of_top = chosen[0].0 + chosen[0].2 * 0.5;
-            let raw_top_of_bot = chosen[1].0 - chosen[1].2 * 0.5;
-            let mid = 0.5 * (raw_bot_of_top + raw_top_of_bot);
-            let top_y0 = (chosen[0].0 - chosen[0].1 * 0.5).clamp(0.0, mid - 0.02);
-            let bot_y1 = (chosen[1].0 + chosen[1].1 * 0.5).clamp(mid + 0.02, 1.0);
-            chosen[0].0 = 0.5 * (top_y0 + mid);
-            chosen[0].1 = (mid - top_y0).max(0.03);
-            chosen[1].0 = 0.5 * (mid + bot_y1);
-            chosen[1].1 = (bot_y1 - mid).max(0.03);
+fn finalize_anchors(mut candidates: Vec<AnchorCandidate>) -> Vec<OcrAnchor> {
+    candidates.sort_by(|a, b| a.center_y.total_cmp(&b.center_y));
+    if candidates.len() == 2 {
+        let bottom_of_top = candidates[0].center_y + candidates[0].height * 0.5;
+        let top_of_bottom = candidates[1].center_y - candidates[1].height * 0.5;
+        if bottom_of_top > top_of_bottom {
+            let raw_bottom_of_top = candidates[0].center_y + candidates[0].raw_height * 0.5;
+            let raw_top_of_bottom = candidates[1].center_y - candidates[1].raw_height * 0.5;
+            let seam = 0.5 * (raw_bottom_of_top + raw_top_of_bottom);
+            let top_y0 = (candidates[0].center_y - candidates[0].height * 0.5)
+                .clamp(0.0, seam - 0.02);
+            let bottom_y1 = (candidates[1].center_y + candidates[1].height * 0.5)
+                .clamp(seam + 0.02, 1.0);
+            candidates[0].center_y = 0.5 * (top_y0 + seam);
+            candidates[0].height = (seam - top_y0).max(0.03);
+            candidates[1].center_y = 0.5 * (seam + bottom_y1);
+            candidates[1].height = (bottom_y1 - seam).max(0.03);
         }
     }
-
-    chosen
+    candidates
         .into_iter()
-        .map(|(cy, h, _raw_h, x0, x1, hits)| {
-            let y0 = (cy - h * 0.5).clamp(0.0, (1.0 - h).max(0.0));
-            let clamped_h = h.min(1.0 - y0).max(0.03);
+        .map(|candidate| {
+            let y0 = (candidate.center_y - candidate.height * 0.5)
+                .clamp(0.0, (1.0 - candidate.height).max(0.0));
+            let clamped_height = candidate.height.min(1.0 - y0).max(0.03);
             OcrAnchor {
-                x: x0,
+                x: candidate.x0,
                 y: y0,
-                width: (x1 - x0).clamp(0.10, 1.0 - x0),
-                height: clamped_h,
-                hit_count: hits,
+                width: (candidate.x1 - candidate.x0).clamp(0.10, 1.0 - candidate.x0),
+                height: clamped_height,
+                hit_count: candidate.hits,
             }
         })
         .collect()

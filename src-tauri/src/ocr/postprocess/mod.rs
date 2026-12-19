@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 #[derive(Clone, Debug)]
-pub struct RawOcrCue {
+pub struct RawCue {
     pub start: f64,
     pub end: f64,
     pub text: String,
@@ -12,13 +12,13 @@ pub struct RawOcrCue {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct FinalSrtCue {
+pub struct SrtCue {
     pub start: f64,
     pub end: f64,
     pub text: String,
 }
 
-pub(crate) fn canonical_text_key(text: &str) -> String {
+pub(crate) fn normalized_text_key(text: &str) -> String {
     text.chars()
         .filter(|ch| ch.is_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -28,10 +28,10 @@ pub(crate) fn canonical_text_key(text: &str) -> String {
 /// Trim text, drop empty/low-confidence cues, and merge adjacent cues when their
 /// punctuation/whitespace-normalized text matches and the gap is at most 0.5 s.
 pub fn merge_and_filter_cues(
-    cues: Vec<RawOcrCue>,
+    cues: Vec<RawCue>,
     min_confidence: f32,
-) -> Vec<FinalSrtCue> {
-    let mut out: Vec<FinalSrtCue> = Vec::new();
+) -> Vec<SrtCue> {
+    let mut out: Vec<SrtCue> = Vec::new();
     for raw in cues {
         let text = raw.text.trim().to_string();
         if text.is_empty()
@@ -49,7 +49,7 @@ pub fn merge_and_filter_cues(
         }
         if let Some(prev) = out.last_mut()
             && start <= prev.end + 0.5
-            && canonical_text_key(&prev.text) == canonical_text_key(&text)
+            && normalized_text_key(&prev.text) == normalized_text_key(&text)
         {
             prev.end = prev.end.max(end);
             if text.chars().count() > prev.text.chars().count() {
@@ -63,7 +63,7 @@ pub fn merge_and_filter_cues(
             start = prev.end;
         }
         if end > start {
-            out.push(FinalSrtCue { start, end, text });
+            out.push(SrtCue { start, end, text });
         }
     }
     out
@@ -80,7 +80,7 @@ fn format_srt_timestamp(seconds: f64) -> String {
     format!("{h:02}:{m:02}:{s:02},{ms:03}")
 }
 
-pub fn format_srt(cues: &[FinalSrtCue]) -> String {
+pub fn format_srt(cues: &[SrtCue]) -> String {
     let mut out = String::with_capacity(cues.len() * 64);
     for (idx, cue) in cues.iter().enumerate() {
         if idx > 0 {
@@ -101,7 +101,7 @@ pub fn format_srt(cues: &[FinalSrtCue]) -> String {
     out
 }
 
-pub fn finalize_cues_to_srt(cues: Vec<RawOcrCue>, min_confidence: f32) -> (String, usize) {
+pub fn finalize_cues_to_srt(cues: Vec<RawCue>, min_confidence: f32) -> (String, usize) {
     let final_cues = merge_and_filter_cues(cues, min_confidence);
     let count = final_cues.len();
     (format_srt(&final_cues), count)
@@ -112,27 +112,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn minimal_merge_joins_identical_adjacent_cues_and_drops_empty() {
+    fn merge_joins_identical_adjacent_cues_and_drops_empty() {
         let cues = vec![
-            RawOcrCue {
+            RawCue {
                 start: 1.0,
                 end: 1.2,
                 text: " hello ".to_string(),
                 confidence: 0.9,
             },
-            RawOcrCue {
+            RawCue {
                 start: 1.2,
                 end: 2.0,
                 text: "hello".to_string(),
                 confidence: 0.8,
             },
-            RawOcrCue {
+            RawCue {
                 start: 2.1,
                 end: 2.5,
                 text: "   ".to_string(),
                 confidence: 0.9,
             },
-            RawOcrCue {
+            RawCue {
                 start: 3.0,
                 end: 4.0,
                 text: "world".to_string(),
@@ -148,27 +148,27 @@ mod tests {
     }
 
     #[test]
-    fn minimal_merge_joins_spacing_and_punctuation_variants_preferring_full_form() {
+    fn merge_joins_spacing_and_punctuation_variants_preferring_full_form() {
         let cues = vec![
-            RawOcrCue {
+            RawCue {
                 start: 1.0,
                 end: 2.0,
                 text: "ofunprecedented force.".to_string(),
                 confidence: 0.99,
             },
-            RawOcrCue {
+            RawCue {
                 start: 2.0,
                 end: 3.0,
                 text: "of unprecedented force.".to_string(),
                 confidence: 0.97,
             },
-            RawOcrCue {
+            RawCue {
                 start: 3.0,
                 end: 4.0,
                 text: "On the American side".to_string(),
                 confidence: 0.99,
             },
-            RawOcrCue {
+            RawCue {
                 start: 4.0,
                 end: 5.0,
                 text: "On the American side.".to_string(),
@@ -184,22 +184,22 @@ mod tests {
     }
 
     #[test]
-    fn minimal_merge_drops_low_or_invalid_confidence_cues() {
+    fn merge_drops_low_or_invalid_confidence_cues() {
         let threshold = 0.6;
         let cues = vec![
-            RawOcrCue {
+            RawCue {
                 start: 1.0,
                 end: 2.0,
                 text: "low".to_string(),
                 confidence: threshold - 0.01,
             },
-            RawOcrCue {
+            RawCue {
                 start: 2.0,
                 end: 3.0,
                 text: "nan".to_string(),
                 confidence: f32::NAN,
             },
-            RawOcrCue {
+            RawCue {
                 start: 3.0,
                 end: 4.0,
                 text: "kept".to_string(),

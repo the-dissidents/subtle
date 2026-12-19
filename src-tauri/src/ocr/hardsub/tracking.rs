@@ -30,17 +30,7 @@ pub(super) fn estimate_onset_progress(
         return None;
     }
 
-    // 1. Scene-cut-resilient binary glyph presence normalized between idle and full template.
-    let glyph_peak = glyph_presence_ratio(full_sig, bbox, full_sig);
-    let glyph_idle = glyph_presence_ratio(full_sig, bbox, idle_anchor);
-    let glyph_cand = glyph_presence_ratio(full_sig, bbox, candidate);
-    let binary_alpha = if glyph_peak > glyph_idle + 0.16 {
-        ((glyph_cand - glyph_idle) / (glyph_peak - glyph_idle)).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-
-    // 2. Continuous 2D luminance subspace projection `alpha = <L_cand - L_idle, L_full - L_idle> / ||L_full - L_idle||^2`
+    // Continuous 2D luminance subspace projection `alpha = <L_cand - L_idle, L_full - L_idle> / ||L_full - L_idle||^2`
     //    gated by 2D patch cosine correlation so uncorrelated background motion never triggers!
     let mut luma_alpha = 0.0f32;
     if idle_anchor.grid_w == full_sig.grid_w
@@ -87,16 +77,15 @@ pub(super) fn estimate_onset_progress(
         }
     }
 
-    if glyph_peak <= glyph_idle + 0.16 && luma_alpha == 0.0 {
-        let self_check_ok = idle_anchor.grid_w == full_sig.grid_w
-            && idle_anchor.luma.len() == full_sig.luma.len()
-            && count_emerged_glyph_cells(idle_anchor, full_sig) >= 4;
-        if !self_check_ok {
-            return None;
-        }
+    if luma_alpha == 0.0
+        && (idle_anchor.grid_w != full_sig.grid_w
+            || idle_anchor.luma.len() != full_sig.luma.len()
+            || count_emerged_glyph_cells(idle_anchor, full_sig) < 4)
+    {
+        return None;
     }
 
-    Some(luma_alpha.max(binary_alpha))
+    Some(luma_alpha)
 }
 
 /// Binary-searches `slots[..count]` during idle (no active subtitle) scanning to pinpoint the
@@ -141,7 +130,7 @@ pub(super) const TEMPLATE_MATCH_CORRELATION: f32 = 0.50;
 /// Relative opacity below which a line is invisible.
 pub(super) const TEMPLATE_MIN_OPACITY: f32 = 0.02;
 
-/// Locates the compensated end of a fade-out from the ring history using the high-pass template
+/// Estimates the end of a disappearing or fading line from ring history with the template match
 /// opacity/correlation estimate.
 pub(super) fn estimate_line_end_time(
     slots: &mut [RoiSlot],
@@ -315,8 +304,8 @@ pub(super) fn locate_onset_time(
     (split_idx, compensated.min(raw_t1).max(0.0))
 }
 
-/// Retains a small zero-copy sliding tail (`IDLE_OVERLAP_SLOTS - 1` frames) across idle coarse steps
-/// while anchoring `idle_anchor_sig` ~130ms behind the boundary so incipient fade-ins aren't swallowed.
+/// Retains a small sliding tail across idle coarse ticks while moving `idle_anchor_sig` back by
+/// `IDLE_OVERLAP_SLOTS` so faint fade-in frames are not absorbed into the idle reference.
 pub(super) fn retain_idle_tail(
     ring: &mut [RoiSlot],
     ring_len: &mut usize,
