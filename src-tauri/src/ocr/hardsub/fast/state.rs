@@ -9,18 +9,18 @@ use crate::ocr::{
     engine::OcrSession,
     postprocess::canonical_text_key,
     preprocess::{
-        GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
-        count_emerged_glyph_cells, diff_signatures, estimate_template_fade,
+        GLYPH_MATCH_RECALL, GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
+        count_emerged_glyph_cells, compare_signatures, estimate_template_match,
         glyph_presence_ratio,
     },
 };
 
 use super::super::{
-    IDLE_MAD_THRESH, IDLE_XOR_THRESH, MAX_UNVERIFIED_SPAN_SEC, RoiSlot, ScanWindow,
+    IDLE_CHANGE_MAD_THRESHOLD, IDLE_CHANGE_STROKE_XOR_THRESHOLD, MAX_UNVERIFIED_SPAN_SEC, RoiSlot, ScanWindow,
 };
 use super::super::tracking::{
-    FADE_MATCH_CORRELATION, FADE_MIN_OPACITY, estimate_fade_out_end,
-    locate_compensated_onset, locate_transition_onset, retain_idle_ring_overlap,
+    TEMPLATE_MATCH_CORRELATION, TEMPLATE_MIN_OPACITY, estimate_line_end_time,
+    locate_onset_time, locate_transition_start, retain_idle_tail,
 };
 use super::roi_ocr::{
     CachedOcrOutput, RecognizedFrame, report_frame_detections, recognize_frame_roi,
@@ -28,16 +28,14 @@ use super::roi_ocr::{
 
 /// A line whose current contrast exceeds the stored fade template by this fraction replaces the
 /// template. Fade-out only decreases contrast, so it never overwrites the full-opacity template.
-const FADE_TEMPLATE_UPDATE_RATIO: f32 = 1.05;
-/// Minimum fraction of template glyph geometry still matched by the current frame.
-const GLYPH_MATCH_RECALL: f32 = 0.55;
+const TEMPLATE_PEAK_UPDATE_RATIO: f32 = 1.05;
 /// Relative contrast change that still counts as a settled subtitle for text retry.
 const TEXT_SETTLE_ENERGY_RATIO: f32 = 0.08;
 /// Maximum time a text-less candidate is retried before returning to idle.
 const TEXT_SETTLE_MAX_WAIT_SEC: f64 = 1.5;
 
 /// One per-anchor OCR segment before final cue consolidation.
-pub(super) struct CandidateSeg {
+pub(super) struct CandidateSegment {
     pub(super) anchor_idx: usize,
     pub(super) start: f64,
     pub(super) end: f64,
@@ -138,7 +136,7 @@ fn display_score(text: &str) -> (usize, usize) {
 
 fn record_reading_string(
     tr: &mut AnchorTracker,
-    segments: &mut [CandidateSeg],
+    segments: &mut [CandidateSegment],
     text: &str,
     confidence: f32,
     bbox: GridBBox,
@@ -186,7 +184,7 @@ fn record_reading_string(
 
 fn record_reading(
     tr: &mut AnchorTracker,
-    segments: &mut [CandidateSeg],
+    segments: &mut [CandidateSegment],
     recognized: &RecognizedFrame,
 ) {
     record_reading_string(
@@ -202,18 +200,18 @@ fn record_reading(
 fn begin_segment(
     a_idx: usize,
     tr: &mut AnchorTracker,
-    segments: &mut Vec<CandidateSeg>,
+    segments: &mut Vec<CandidateSegment>,
     curr_sig: RoiSignature,
-    fallback_bbox: GridBBox,
+    line_bbox: GridBBox,
     recognized: Option<RecognizedFrame>,
     onset_time: f64,
     ctx: &mut TickContext<'_>,
 ) {
-    let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
+    let active_bbox = recognized.as_ref().map_or(line_bbox, |r| r.bbox);
     let template_energy = bbox_highpass_energy(&curr_sig, active_bbox);
     let seg_id = segments.len();
     let recognized_for_vote = recognized.clone();
-    segments.push(CandidateSeg {
+    segments.push(CandidateSegment {
         anchor_idx: a_idx,
         start: onset_time,
         end: ctx.frame_time.max(onset_time + 0.04),
@@ -242,20 +240,20 @@ fn begin_segment(
 fn handle_initial_anchor(
     a_idx: usize,
     tr: &mut AnchorTracker,
-    segments: &mut Vec<CandidateSeg>,
+    segments: &mut Vec<CandidateSegment>,
     curr_sig: RoiSignature,
-    trimmed: Option<(u32, u32, GridBBox)>,
+    line_bbox: Option<GridBBox>,
     ctx: &mut TickContext<'_>,
 ) -> Result<(), String> {
     tr.has_anchor = true;
-    if let Some((_tx, _tw, fallback_bbox)) = trimmed {
+    if let Some(line_bbox) = line_bbox {
         let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
-        let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
+        let active_bbox = recognized.as_ref().map_or(line_bbox, |r| r.bbox);
         let template_energy = bbox_highpass_energy(&curr_sig, active_bbox);
         let dur = (ctx.coarse_interval * 0.5).min(0.20);
         let seg_id = segments.len();
         let recognized_for_vote = recognized.clone();
-        segments.push(CandidateSeg {
+        segments.push(CandidateSegment {
             anchor_idx: a_idx,
             start: ctx.frame_time,
             end: ctx.frame_time + dur,
@@ -286,21 +284,21 @@ fn handle_initial_anchor(
 }
 
 /// Idle state: wait for emerging glyphs, then locate the compensated onset and start a segment.
-fn handle_idle_line(
+fn handle_idle(
     a_idx: usize,
     tr: &mut AnchorTracker,
-    segments: &mut Vec<CandidateSeg>,
+    segments: &mut Vec<CandidateSegment>,
     curr_sig: RoiSignature,
-    trimmed: Option<(u32, u32, GridBBox)>,
+    line_bbox: Option<GridBBox>,
     ctx: &mut TickContext<'_>,
 ) -> Result<(), String> {
-    let diff = diff_signatures(&tr.idle_anchor_sig, &curr_sig);
+    let diff = compare_signatures(&tr.idle_anchor_sig, &curr_sig);
     let emerged = count_emerged_glyph_cells(&tr.idle_anchor_sig, &curr_sig);
-    let onset = trimmed.is_some()
-        && (emerged >= 8 || diff.is_significant_change(IDLE_MAD_THRESH, IDLE_XOR_THRESH));
+    let onset = line_bbox.is_some()
+        && (emerged >= 8 || diff.changed_enough(IDLE_CHANGE_MAD_THRESHOLD, IDLE_CHANGE_STROKE_XOR_THRESHOLD));
 
     if !onset {
-        retain_idle_ring_overlap(
+        retain_idle_tail(
             &mut tr.ring,
             &mut tr.ring_len,
             &mut tr.idle_anchor_sig,
@@ -311,17 +309,17 @@ fn handle_idle_line(
         return Ok(());
     }
 
-    let (_tx, _tw, fallback_bbox) = trimmed.unwrap();
+    let line_bbox = line_bbox.unwrap();
     let idle_clone = tr.idle_anchor_sig.clone();
     let min_start = tr.prev_seg_end.max(ctx.window.t_start);
     let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
-    let active_bbox = recognized.as_ref().map_or(fallback_bbox, |r| r.bbox);
-    let (_, onset_time) = locate_compensated_onset(
+    let active_bbox = recognized.as_ref().map_or(line_bbox, |r| r.bbox);
+    let (_, onset_time) = locate_onset_time(
         &mut tr.ring,
         tr.ring_len,
         &idle_clone,
         tr.last_idle_time,
-        Some(active_bbox),
+        active_bbox,
         ctx.live_frame_dur,
         min_start,
     );
@@ -330,7 +328,7 @@ fn handle_idle_line(
         tr,
         segments,
         curr_sig,
-        fallback_bbox,
+        line_bbox,
         recognized,
         onset_time,
         ctx,
@@ -339,15 +337,14 @@ fn handle_idle_line(
     Ok(())
 }
 
-/// Active state: the current frame is matched against the previous frame's signature (visual
-/// continuity), OCR readings are voted, fade peak template is tracked, and a missing next frame
-/// closes the segment with a frame-interpolated end time from the ring.
-fn handle_active_line(
+/// Active state: match the current frame against the peak-contrast template, vote OCR readings,
+/// and close the segment with a frame-interpolated end time from the ring when the line is gone.
+fn handle_active(
     a_idx: usize,
     tr: &mut AnchorTracker,
-    segments: &mut Vec<CandidateSeg>,
+    segments: &mut Vec<CandidateSegment>,
     curr_sig: RoiSignature,
-    trimmed: Option<(u32, u32, GridBBox)>,
+    line_bbox: Option<GridBBox>,
     ctx: &mut TickContext<'_>,
 ) -> Result<(), String> {
     let (seg_id, start, template_clone, bbox, needs_text, next_verify_time) = {
@@ -368,7 +365,7 @@ fn handle_active_line(
     tr.last_active_time = ctx.frame_time;
 
     if needs_text {
-        if trimmed.is_some() {
+        if line_bbox.is_some() {
             let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
             if let Some(recognized) = recognized {
                 record_reading(tr, segments, &recognized);
@@ -382,7 +379,7 @@ fn handle_active_line(
                 return Ok(());
             }
         }
-        if trimmed.is_none() {
+        if line_bbox.is_none() {
             return drop_unconfirmed_candidate(tr, curr_sig, ctx);
         }
         let curr_energy = bbox_highpass_energy(&curr_sig, bbox);
@@ -412,14 +409,14 @@ fn handle_active_line(
     }
 
     let glyph_recall = glyph_presence_ratio(&template_clone, bbox, &curr_sig);
-    let fade_check = estimate_template_fade(&template_clone, bbox, &curr_sig);
+    let fade_check = estimate_template_match(&template_clone, bbox, &curr_sig);
     let line_present = glyph_recall >= GLYPH_MATCH_RECALL
         || fade_check.is_some_and(|est| {
-            est.correlation >= FADE_MATCH_CORRELATION && est.opacity >= FADE_MIN_OPACITY
+            est.correlation >= TEMPLATE_MATCH_CORRELATION && est.opacity >= TEMPLATE_MIN_OPACITY
         });
     if line_present {
         let curr_energy = bbox_highpass_energy(&curr_sig, bbox);
-        let should_verify = trimmed.is_some() && ctx.frame_time >= next_verify_time;
+        let should_verify = line_bbox.is_some() && ctx.frame_time >= next_verify_time;
         let mut verified = false;
         if should_verify {
             let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
@@ -429,11 +426,11 @@ fn handle_active_line(
             }
         }
         let act = tr.active.as_mut().unwrap();
-        if curr_energy > act.template_energy * FADE_TEMPLATE_UPDATE_RATIO {
+        if curr_energy > act.template_energy * TEMPLATE_PEAK_UPDATE_RATIO {
             act.template_sig = curr_sig;
             act.template_energy = curr_energy;
         }
-        if verified || (should_verify && trimmed.is_some()) {
+        if verified || (should_verify && line_bbox.is_some()) {
             act.next_verify_time = ctx.frame_time + MAX_UNVERIFIED_SPAN_SEC;
         }
         return Ok(());
@@ -441,16 +438,16 @@ fn handle_active_line(
 
     // No visual continuity with the template: the line disappeared or was replaced.
     let act = tr.active.take().unwrap();
-    let end_time = estimate_fade_out_end(&mut tr.ring, tr.ring_len, &act.template_sig, act.bbox)
+    let end_time = estimate_line_end_time(&mut tr.ring, tr.ring_len, &act.template_sig, act.bbox)
         .unwrap_or(ctx.frame_time);
     let end_time = end_time.max(start + 0.04).min(ctx.frame_time.max(start + 0.04));
     segments[act.seg_id].end = end_time;
     tr.prev_seg_end = end_time;
 
-    if let Some((_tx, _tw, fallback_bbox)) = trimmed {
-        let old_tail = estimate_template_fade(&act.template_sig, act.bbox, &curr_sig).is_some_and(
+    if let Some(line_bbox) = line_bbox {
+        let old_tail = estimate_template_match(&act.template_sig, act.bbox, &curr_sig).is_some_and(
             |est| {
-                est.correlation >= FADE_MATCH_CORRELATION && est.opacity >= FADE_MIN_OPACITY
+                est.correlation >= TEMPLATE_MATCH_CORRELATION && est.opacity >= TEMPLATE_MIN_OPACITY
             },
         );
         if old_tail {
@@ -465,7 +462,7 @@ fn handle_active_line(
                 .iter()
                 .position(|slot| slot.time >= end_time)
                 .unwrap_or(tr.ring_len.saturating_sub(1));
-            let onset_time = locate_transition_onset(
+            let onset_time = locate_transition_start(
                 &mut tr.ring,
                 tr.ring_len,
                 off_idx,
@@ -479,7 +476,7 @@ fn handle_active_line(
                 tr,
                 segments,
                 curr_sig,
-                fallback_bbox,
+                line_bbox,
                 Some(recognized),
                 onset_time,
                 ctx,
@@ -512,16 +509,16 @@ fn drop_unconfirmed_candidate(
 pub(super) fn process_anchor_tick(
     a_idx: usize,
     tr: &mut AnchorTracker,
-    segments: &mut Vec<CandidateSeg>,
+    segments: &mut Vec<CandidateSegment>,
     curr_sig: RoiSignature,
-    trimmed: Option<(u32, u32, GridBBox)>,
+    line_bbox: Option<GridBBox>,
     ctx: &mut TickContext<'_>,
 ) -> Result<(), String> {
     if !tr.has_anchor {
-        return handle_initial_anchor(a_idx, tr, segments, curr_sig, trimmed, ctx);
+        return handle_initial_anchor(a_idx, tr, segments, curr_sig, line_bbox, ctx);
     }
     if tr.active.is_none() {
-        return handle_idle_line(a_idx, tr, segments, curr_sig, trimmed, ctx);
+        return handle_idle(a_idx, tr, segments, curr_sig, line_bbox, ctx);
     }
-    handle_active_line(a_idx, tr, segments, curr_sig, trimmed, ctx)
+    handle_active(a_idx, tr, segments, curr_sig, line_bbox, ctx)
 }

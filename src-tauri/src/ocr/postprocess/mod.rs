@@ -27,7 +27,7 @@ pub(crate) fn canonical_text_key(text: &str) -> String {
 
 /// Trim text, drop empty/low-confidence cues, and merge adjacent cues when their
 /// punctuation/whitespace-normalized text matches and the gap is at most 0.5 s.
-pub fn merge_and_filter_cues_minimal(
+pub fn merge_and_filter_cues(
     cues: Vec<RawOcrCue>,
     min_confidence: f32,
 ) -> Vec<FinalSrtCue> {
@@ -101,8 +101,8 @@ pub fn format_srt(cues: &[FinalSrtCue]) -> String {
     out
 }
 
-pub fn finalize_cues_to_srt_minimal(cues: Vec<RawOcrCue>, min_confidence: f32) -> (String, usize) {
-    let final_cues = merge_and_filter_cues_minimal(cues, min_confidence);
+pub fn finalize_cues_to_srt(cues: Vec<RawOcrCue>, min_confidence: f32) -> (String, usize) {
+    let final_cues = merge_and_filter_cues(cues, min_confidence);
     let count = final_cues.len();
     (format_srt(&final_cues), count)
 }
@@ -139,7 +139,7 @@ mod tests {
                 confidence: 0.9,
             },
         ];
-        let out = merge_and_filter_cues_minimal(cues, 0.5);
+        let out = merge_and_filter_cues(cues, 0.5);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].text, "hello");
         assert!((out[0].start - 1.0).abs() < 1e-9);
@@ -175,7 +175,7 @@ mod tests {
                 confidence: 0.98,
             },
         ];
-        let out = merge_and_filter_cues_minimal(cues, 0.5);
+        let out = merge_and_filter_cues(cues, 0.5);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].text, "of unprecedented force.");
         assert_eq!(out[1].text, "On the American side.");
@@ -206,7 +206,7 @@ mod tests {
                 confidence: threshold,
             },
         ];
-        let out = merge_and_filter_cues_minimal(cues, threshold);
+        let out = merge_and_filter_cues(cues, threshold);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].text, "kept");
     }

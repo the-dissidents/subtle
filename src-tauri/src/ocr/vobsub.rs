@@ -345,7 +345,7 @@ pub fn run_vobsub_ocr(
     let raw_cue_count = raw_cues.len();
     let _ = similarity_threshold;
     let (srt, count) =
-        postprocess::finalize_cues_to_srt_minimal(raw_cues, confidence_threshold);
+        postprocess::finalize_cues_to_srt(raw_cues, confidence_threshold);
     info!(
         "vobsub: finished raw_cues={} final_cues={} elapsed={:.2}s",
         raw_cue_count,

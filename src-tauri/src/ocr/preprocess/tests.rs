@@ -87,14 +87,14 @@ fn signature_keeps_static_outlined_subtitle_unified_under_background_motion() {
     compute_signature(&frame1, &mut sig1);
     compute_signature(&frame2, &mut sig2);
 
-    let diff = diff_signatures(&sig1, &sig2);
+    let diff = compare_signatures(&sig1, &sig2);
     assert!(
         diff.dilated_glyph_iou >= 0.70,
         "expected high glyph IoU under background shift, got {}",
         diff.dilated_glyph_iou
     );
-    assert!(diff.is_same_static_subtitle());
-    assert!(!diff.is_significant_change(7.5, 0.016));
+    assert!(diff.same_subtitle_shape());
+    assert!(!diff.changed_enough(7.5, 0.016));
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn local_bbox_presence_detects_short_subtitle_disappearance_despite_busy_static_
 
     // Global glyph IoU is fooled by the huge static background clutter (> 0.70!),
     // proving why full-ROI comparison previously dragged subtitle duration!
-    let global_diff = diff_signatures(&confirmed_sig, &vanished_sig);
+    let global_diff = compare_signatures(&confirmed_sig, &vanished_sig);
     assert!(global_diff.dilated_glyph_iou > 0.65);
 
     // Local `GridBBox` around the subtitle region (320x96 ROI -> 160x48 signature grid).
@@ -138,16 +138,12 @@ fn local_bbox_presence_detects_short_subtitle_disappearance_despite_busy_static_
         gy1: 32,
     };
 
-    let same_check = check_active_subtitle_presence(&confirmed_sig, bbox, &confirmed_sig);
-    assert!(same_check.unchanged);
-    assert!(same_check.presence_score > 0.85);
-
-    let vanished_check = check_active_subtitle_presence(&confirmed_sig, bbox, &vanished_sig);
-    assert!(!vanished_check.unchanged);
+    let same_presence = glyph_presence_ratio(&confirmed_sig, bbox, &confirmed_sig);
+    assert!(same_presence > 0.99);
+    let vanished_presence = glyph_presence_ratio(&confirmed_sig, bbox, &vanished_sig);
     assert!(
-        vanished_check.presence_score < 0.20,
-        "expected sharp local presence drop when short subtitle vanished, got {}",
-        vanished_check.presence_score
+        vanished_presence < 0.20,
+        "expected sharp local glyph-presence drop when short subtitle vanished, got {vanished_presence}"
     );
 }
 
@@ -157,7 +153,7 @@ fn anchor_line_horizontal_trim_crops_tightly_and_skips_empty_lines() {
     blank_line.resize_fill(800, 48, 50);
     let mut blank_sig = RoiSignature::default();
     compute_signature(&blank_line, &mut blank_sig);
-    assert!(trim_anchor_line_horizontal_span(&blank_sig, 800, 48).is_none());
+    assert!(detect_subtitle_line(&blank_sig).is_none());
 
     let mut text_line = blank_line;
     // Centered short subtitle at x=300..500, plus a tiny 2px edge pole at x=12..14
@@ -173,10 +169,7 @@ fn anchor_line_horizontal_trim_crops_tightly_and_skips_empty_lines() {
     }
     let mut text_sig = RoiSignature::default();
     compute_signature(&text_line, &mut text_sig);
-    let (tx, tw, bbox) =
-        trim_anchor_line_horizontal_span(&text_sig, 800, 48).expect("expected trimmed span");
-    assert!((240..=300).contains(&tx), "unexpected trim_x={tx}");
-    assert!((200..=300).contains(&tw), "unexpected trim_w={tw}");
+    let bbox = detect_subtitle_line(&text_sig).expect("expected subtitle line bbox");
     assert!(bbox.gx0 > 40 && bbox.gx1 < 120);
 
     // Simulated diagonal criss-cross basketball net filling top-to-bottom without subtitle
@@ -194,7 +187,7 @@ fn anchor_line_horizontal_trim_crops_tightly_and_skips_empty_lines() {
     let mut net_sig = RoiSignature::default();
     compute_signature(&net_only, &mut net_sig);
     assert!(
-        trim_anchor_line_horizontal_span(&net_sig, 800, 54).is_none(),
+        detect_subtitle_line(&net_sig).is_none(),
         "expected uniform top-to-bottom basketball net texture without subtitle to be rejected"
     );
 
@@ -212,7 +205,7 @@ fn anchor_line_horizontal_trim_crops_tightly_and_skips_empty_lines() {
     let mut net_sub_sig = RoiSignature::default();
     compute_signature(&net_with_sub, &mut net_sub_sig);
     assert!(
-        trim_anchor_line_horizontal_span(&net_sub_sig, 800, 54).is_some(),
+        detect_subtitle_line(&net_sub_sig).is_some(),
         "expected real outlined subtitle in front of net to be preserved"
     );
 }

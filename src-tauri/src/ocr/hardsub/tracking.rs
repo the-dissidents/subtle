@@ -3,18 +3,18 @@ use log::info;
 
 use crate::media::{accel, demux};
 use crate::ocr::preprocess::{
-    GridBBox, RoiSignature, check_active_subtitle_presence, count_emerged_glyph_cells,
-    diff_signatures, estimate_template_fade,
+    GLYPH_MATCH_RECALL, GridBBox, RoiSignature, count_emerged_glyph_cells, estimate_template_match,
+    glyph_presence_ratio,
 };
 
-use super::{IDLE_MAD_THRESH, IDLE_OVERLAP_SLOTS, IDLE_XOR_THRESH, RoiSlot};
+use super::{IDLE_OVERLAP_SLOTS, RoiSlot};
 
 /// Continuous `[0.0, 1.0]` estimator of how much of the confirmed subtitle inside `bbox` (`full_sig`)
 /// has already materialized in `candidate` relative to `idle_anchor`:
 /// - Combines a 2D patch-correlated least-squares luminance projection (linearly sensitive down to
 ///   ~15% fade-in opacity, long before binary glyph thresholds fire at ~65% opacity!) with
 ///   `idle_anchor`-independent outlined-glyph presence (for simultaneous scene-cut subtitle entries).
-pub(super) fn estimate_local_onset_progress(
+pub(super) fn estimate_onset_progress(
     idle_anchor: &RoiSignature,
     full_sig: &RoiSignature,
     bbox: GridBBox,
@@ -30,16 +30,12 @@ pub(super) fn estimate_local_onset_progress(
         return None;
     }
 
-    // 1. Scene-cut-resilient binary glyph/stroke presence normalized against `idle_anchor`
-    let s_peak = check_active_subtitle_presence(full_sig, bbox, full_sig).presence_score;
-    let s_idle = if idle_anchor.grid_w == full_sig.grid_w && idle_anchor.grid_h == full_sig.grid_h {
-        check_active_subtitle_presence(full_sig, bbox, idle_anchor).presence_score
-    } else {
-        0.0
-    };
-    let binary_alpha = if s_peak > s_idle + 0.16 {
-        let s_cand = check_active_subtitle_presence(full_sig, bbox, candidate).presence_score;
-        ((s_cand - s_idle) / (s_peak - s_idle)).clamp(0.0, 1.0)
+    // 1. Scene-cut-resilient binary glyph presence normalized between idle and full template.
+    let glyph_peak = glyph_presence_ratio(full_sig, bbox, full_sig);
+    let glyph_idle = glyph_presence_ratio(full_sig, bbox, idle_anchor);
+    let glyph_cand = glyph_presence_ratio(full_sig, bbox, candidate);
+    let binary_alpha = if glyph_peak > glyph_idle + 0.16 {
+        ((glyph_cand - glyph_idle) / (glyph_peak - glyph_idle)).clamp(0.0, 1.0)
     } else {
         0.0
     };
@@ -91,8 +87,7 @@ pub(super) fn estimate_local_onset_progress(
         }
     }
 
-    if s_peak <= s_idle + 0.16 && luma_alpha == 0.0 {
-        // Confirm whether `full_sig` itself actually had enough contrast over `idle_anchor`
+    if glyph_peak <= glyph_idle + 0.16 && luma_alpha == 0.0 {
         let self_check_ok = idle_anchor.grid_w == full_sig.grid_w
             && idle_anchor.luma.len() == full_sig.luma.len()
             && count_emerged_glyph_cells(idle_anchor, full_sig) >= 4;
@@ -105,60 +100,34 @@ pub(super) fn estimate_local_onset_progress(
 }
 
 /// Binary-searches `slots[..count]` during idle (no active subtitle) scanning to pinpoint the
-/// earliest frame where the newly detected subtitle (`target_bbox` in `slots[count - 1]`) began
-/// appearing relative to `idle_anchor`, immune to unrelated background motion outside `target_bbox`.
-pub(super) fn binary_search_idle_onset_slot(
+/// earliest frame where the newly detected subtitle (`bbox` in `slots[count - 1]`) began
+/// appearing relative to `idle_anchor`, immune to unrelated background motion outside `bbox`.
+pub(super) fn find_onset_slot(
     slots: &mut [RoiSlot],
     count: usize,
     idle_anchor: &RoiSignature,
-    target_bbox: Option<GridBBox>,
+    bbox: GridBBox,
 ) -> usize {
     if count <= 1 {
         return 0;
     }
 
     let curr_sig = slots[count - 1].ensure_signature().clone();
-
-    if let Some(bbox) = target_bbox
-        && let Some(peak_prog) =
-            estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, &curr_sig)
-        && peak_prog >= 0.50
-    {
-        // Trigger as soon as continuous local glyph opacity reaches 18% of full contrast
-        let onset_cut = (0.18 * peak_prog).clamp(0.14, 0.35);
-        let mut lo = 0usize;
-        let mut hi = count - 1;
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            let mid_sig = slots[mid].ensure_signature();
-            let mid_prog =
-                estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, mid_sig).unwrap_or(0.0);
-            if mid_prog >= onset_cut {
-                hi = mid;
-            } else {
-                lo = mid + 1;
-            }
-        }
-        return lo;
+    let Some(peak_prog) = estimate_onset_progress(idle_anchor, &curr_sig, bbox, &curr_sig) else {
+        return count - 1;
+    };
+    if peak_prog <= 0.05 {
+        return count - 1;
     }
-
-    let total_emerged = count_emerged_glyph_cells(idle_anchor, &curr_sig);
-    let glyph_thresh = (total_emerged / 3).clamp(4, 10);
-
+    let onset_cut = (0.18 * peak_prog).clamp(0.14, 0.35);
     let mut lo = 0usize;
     let mut hi = count - 1;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
         let mid_sig = slots[mid].ensure_signature();
-        let emerged = count_emerged_glyph_cells(idle_anchor, mid_sig);
-        let dist_idle = diff_signatures(idle_anchor, mid_sig);
-        let dist_curr = diff_signatures(&curr_sig, mid_sig);
-
-        let onset_started = emerged >= glyph_thresh
-            || (dist_idle.is_significant_change(IDLE_MAD_THRESH, IDLE_XOR_THRESH)
-                && dist_curr.stroke_xor <= dist_idle.stroke_xor + 0.008);
-
-        if onset_started {
+        let mid_prog =
+            estimate_onset_progress(idle_anchor, &curr_sig, bbox, mid_sig).unwrap_or(0.0);
+        if mid_prog >= onset_cut {
             hi = mid;
         } else {
             lo = mid + 1;
@@ -168,13 +137,13 @@ pub(super) fn binary_search_idle_onset_slot(
 }
 
 /// Minimum high-pass template correlation for an observation to count as the same line.
-pub(super) const FADE_MATCH_CORRELATION: f32 = 0.50;
+pub(super) const TEMPLATE_MATCH_CORRELATION: f32 = 0.50;
 /// Relative opacity below which a line is invisible.
-pub(super) const FADE_MIN_OPACITY: f32 = 0.02;
+pub(super) const TEMPLATE_MIN_OPACITY: f32 = 0.02;
 
 /// Locates the compensated end of a fade-out from the ring history using the high-pass template
 /// opacity/correlation estimate.
-pub(super) fn estimate_fade_out_end(
+pub(super) fn estimate_line_end_time(
     slots: &mut [RoiSlot],
     count: usize,
     template: &RoiSignature,
@@ -186,11 +155,11 @@ pub(super) fn estimate_fade_out_end(
     let mut samples: Vec<(f64, f32, bool)> = Vec::with_capacity(count);
     for slot in slots.iter_mut().take(count) {
         let time = slot.time;
-        let estimate = estimate_template_fade(template, bbox, slot.ensure_signature());
+        let estimate = estimate_template_match(template, bbox, slot.ensure_signature());
         let (opacity, matched) = match estimate {
             Some(est) => (
                 est.opacity.max(0.0),
-                est.correlation >= FADE_MATCH_CORRELATION && est.opacity >= FADE_MIN_OPACITY,
+                est.correlation >= TEMPLATE_MATCH_CORRELATION && est.opacity >= TEMPLATE_MIN_OPACITY,
             ),
             None => (0.0, false),
         };
@@ -217,7 +186,7 @@ pub(super) fn estimate_fade_out_end(
 /// no longer intact), the transition is a direct replacement and `off_time` is already the correct
 /// onset boundary. Otherwise `off_idx` is a genuine idle/blank frame and is used as the idle anchor
 /// for onset search over `slots[off_idx..]`.
-pub(super) fn locate_transition_onset(
+pub(super) fn locate_transition_start(
     slots: &mut [RoiSlot],
     count: usize,
     off_idx: usize,
@@ -230,19 +199,17 @@ pub(super) fn locate_transition_onset(
         return off_time;
     }
     let off_sig = slots[off_idx].ensure_signature().clone();
-    let new_presence =
-        check_active_subtitle_presence(new_confirmed_sig, new_bbox, &off_sig);
-    if new_presence.unchanged || new_presence.presence_score >= 0.50 {
+    if glyph_presence_ratio(new_confirmed_sig, new_bbox, &off_sig) >= GLYPH_MATCH_RECALL {
         return off_time;
     }
 
     let off_time_at_slot = slots[off_idx].time;
-    let (_, new_start) = locate_compensated_onset(
+    let (_, new_start) = locate_onset_time(
         &mut slots[off_idx..],
         count - off_idx,
         &off_sig,
         off_time_at_slot,
-        Some(new_bbox),
+        new_bbox,
         frame_dur,
         off_time,
     );
@@ -255,12 +222,12 @@ pub(super) fn locate_transition_onset(
 ///    and ensuring `entry.start <= frame.time` in `subtle`'s `SubtitleRenderer`).
 /// 2. Multi-frame fade-in ramp slope back-extrapolation when consecutive ring slots exhibit a rising
 ///    continuous opacity ramp, recovering the sub-threshold `0%`-opacity fade start.
-pub(super) fn locate_compensated_onset(
+pub(super) fn locate_onset_time(
     slots: &mut [RoiSlot],
     count: usize,
     idle_anchor: &RoiSignature,
     last_idle_time: f64,
-    target_bbox: Option<GridBBox>,
+    bbox: GridBBox,
     frame_dur: f64,
     min_allowed_time: f64,
 ) -> (usize, f64) {
@@ -268,7 +235,7 @@ pub(super) fn locate_compensated_onset(
         return (0, min_allowed_time.max(0.0));
     }
 
-    let split_idx = binary_search_idle_onset_slot(slots, count, idle_anchor, target_bbox);
+    let split_idx = find_onset_slot(slots, count, idle_anchor, bbox);
     let raw_t1 = slots[split_idx].time;
     let eff_fd = frame_dur.clamp(0.008, 0.085);
 
@@ -284,40 +251,36 @@ pub(super) fn locate_compensated_onset(
 
     // Measure continuous local opacity `r1` at `split_idx` and detect rising fade-in ramps over
     // multiple ring slots (including slow fades whose per-frame delta is small).
-    let (r1, fade_extra) = if let Some(bbox) = target_bbox {
-        let curr_sig = slots[count - 1].ensure_signature().clone();
-        let norm_r1 = {
-            let sig1 = slots[split_idx].ensure_signature();
-            estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, sig1).unwrap_or(1.0)
-        };
-
-        let ramp_back = if norm_r1 < 0.76 {
-            let mut ramp_end_time = raw_t1;
-            let mut ramp_end_prog = norm_r1;
-            for slot in &mut slots[split_idx + 1..count] {
-                let slot_time = slot.time;
-                let progress = {
-                    let sig = slot.ensure_signature();
-                    estimate_local_onset_progress(idle_anchor, &curr_sig, bbox, sig).unwrap_or(0.0)
-                };
-                if progress > ramp_end_prog + 0.02 {
-                    ramp_end_time = slot_time;
-                    ramp_end_prog = progress;
-                    if progress >= 0.92 {
-                        break;
-                    }
+    let curr_sig = slots[count - 1].ensure_signature().clone();
+    let norm_r1 = {
+        let sig1 = slots[split_idx].ensure_signature();
+        estimate_onset_progress(idle_anchor, &curr_sig, bbox, sig1).unwrap_or(1.0)
+    };
+    let r1 = f64::from(norm_r1);
+    let fade_extra = if norm_r1 < 0.76 {
+        let mut ramp_end_time = raw_t1;
+        let mut ramp_end_prog = norm_r1;
+        for slot in &mut slots[split_idx + 1..count] {
+            let slot_time = slot.time;
+            let progress = {
+                let sig = slot.ensure_signature();
+                estimate_onset_progress(idle_anchor, &curr_sig, bbox, sig).unwrap_or(0.0)
+            };
+            if progress > ramp_end_prog + 0.02 {
+                ramp_end_time = slot_time;
+                ramp_end_prog = progress;
+                if progress >= 0.92 {
+                    break;
                 }
             }
-            if ramp_end_time > raw_t1 {
-                let dt = ramp_end_time - raw_t1;
-                let dp = f64::from(ramp_end_prog - norm_r1);
-                if dt > 0.004 && dp >= 0.05 {
-                    let slope = dp / dt;
-                    if slope > 0.05 {
-                        f64::from(norm_r1) / slope
-                    } else {
-                        0.0
-                    }
+        }
+        if ramp_end_time > raw_t1 {
+            let dt = ramp_end_time - raw_t1;
+            let dp = f64::from(ramp_end_prog - norm_r1);
+            if dt > 0.004 && dp >= 0.05 {
+                let slope = dp / dt;
+                if slope > 0.05 {
+                    f64::from(norm_r1) / slope
                 } else {
                     0.0
                 }
@@ -326,10 +289,9 @@ pub(super) fn locate_compensated_onset(
             }
         } else {
             0.0
-        };
-        (f64::from(norm_r1), ramp_back)
+        }
     } else {
-        (1.0, 0.0)
+        0.0
     };
 
     let compensated = if fade_extra > 0.004 {
@@ -355,7 +317,7 @@ pub(super) fn locate_compensated_onset(
 
 /// Retains a small zero-copy sliding tail (`IDLE_OVERLAP_SLOTS - 1` frames) across idle coarse steps
 /// while anchoring `idle_anchor_sig` ~130ms behind the boundary so incipient fade-ins aren't swallowed.
-pub(super) fn retain_idle_ring_overlap(
+pub(super) fn retain_idle_tail(
     ring: &mut [RoiSlot],
     ring_len: &mut usize,
     idle_anchor_sig: &mut RoiSignature,

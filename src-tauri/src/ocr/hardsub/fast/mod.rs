@@ -15,8 +15,7 @@ use crate::ocr::{
     engine::OcrSession,
     postprocess::{self, FinalSrtCue, RawOcrCue},
     preprocess::{
-        GrayBuffer, RoiExtractor, RoiSignature, compute_pixel_roi,
-        trim_anchor_line_horizontal_span,
+        GrayBuffer, RoiExtractor, RoiSignature, compute_pixel_roi, detect_subtitle_line,
     },
 };
 
@@ -26,7 +25,7 @@ use super::{
 mod roi_ocr;
 mod state;
 use roi_ocr::CachedOcrOutput;
-use state::{AnchorTracker, CandidateSeg, TickContext, process_anchor_tick};
+use state::{AnchorTracker, CandidateSegment, TickContext, process_anchor_tick};
 
 use super::tracking::open_capped_video_decoder;
 
@@ -122,7 +121,7 @@ pub(super) fn run_anchor_fast_pipeline(
         .collect();
 
     let mut roi_extractor = RoiExtractor::new();
-    let mut segments: Vec<CandidateSeg> = Vec::new();
+    let mut segments: Vec<CandidateSegment> = Vec::new();
     let mut recognized_valid_slices = 0usize;
     let mut ocr_rgb_buf = image::RgbImage::new(1, 1);
 
@@ -213,8 +212,7 @@ pub(super) fn run_anchor_fast_pipeline(
         for (a_idx, tr) in trackers.iter_mut().enumerate() {
             let curr_idx = tr.ring_len - 1;
             let curr_sig = tr.ring[curr_idx].ensure_signature().clone();
-            let (_, _, rw, rh) = tr.px_roi;
-            let trimmed = trim_anchor_line_horizontal_span(&curr_sig, rw, rh);
+            let line_bbox = detect_subtitle_line(&curr_sig);
             let mut ctx = TickContext {
                 frame_time,
                 frame,
@@ -233,7 +231,7 @@ pub(super) fn run_anchor_fast_pipeline(
                 last_detection_report: &mut last_detection_report,
                 recognized_valid_slices: &mut recognized_valid_slices,
             };
-            process_anchor_tick(a_idx, tr, &mut segments, curr_sig, trimmed, &mut ctx)?;
+            process_anchor_tick(a_idx, tr, &mut segments, curr_sig, line_bbox, &mut ctx)?;
         }
 
         if last_report.elapsed() >= Duration::from_millis(100) {
@@ -317,7 +315,7 @@ pub(super) fn run_anchor_fast_pipeline(
     }
     let per_anchor_final: Vec<Vec<FinalSrtCue>> = per_anchor_raw
         .into_iter()
-        .map(|cues| postprocess::merge_and_filter_cues_minimal(cues, confidence_threshold))
+        .map(|cues| postprocess::merge_and_filter_cues(cues, confidence_threshold))
         .collect();
 
     let per_anchor_counts: Vec<usize> = per_anchor_final.iter().map(Vec::len).collect();

@@ -17,33 +17,27 @@ pub struct RoiSignature {
 }
 
 #[derive(Copy, Clone, Debug, Default)]
-pub struct FrameDiff {
+pub struct SignatureDiff {
     /// Mean absolute grayscale difference across downsampled ROI (`0.0..=255.0`).
     pub mad: f32,
-    /// Fraction of pixels whose high-contrast stroke mask toggled (`0.0..=1.0`).
+    /// Fraction of cells whose high-contrast stroke mask toggled (`0.0..=1.0`).
     pub stroke_xor: f32,
-    /// Fraction of stroke pixels changed relative to the union of active stroke pixels (`0.0..=1.0`).
-    pub stroke_jaccard_dist: f32,
     /// ±1-cell dilated Intersection-over-Union of foreground outlined subtitle glyph pixels (`0.0..=1.0`).
-    /// Remains high (`>= 0.58`) when the subtitle text on screen is unchanged even if the background moves!
+    /// Remains high when the subtitle text on screen is unchanged even if the background moves.
     pub dilated_glyph_iou: f32,
 }
 
-impl FrameDiff {
+impl SignatureDiff {
     /// Returns `true` when the foreground subtitle glyphs remain stationary on screen despite background motion.
     #[inline]
-    pub fn is_same_static_subtitle(self) -> bool {
+    pub fn same_subtitle_shape(self) -> bool {
         self.dilated_glyph_iou >= 0.58
     }
 
     #[inline]
-    pub fn is_significant_change(self, mad_thresh: f32, xor_thresh: f32) -> bool {
-        if self.is_same_static_subtitle() {
-            return false;
-        }
-        self.stroke_xor >= xor_thresh
-            || (self.stroke_jaccard_dist >= 0.38 && self.stroke_xor >= xor_thresh * 0.5)
-            || (self.mad >= mad_thresh && self.stroke_xor >= xor_thresh * 0.45)
+    pub fn changed_enough(self, mad_threshold: f32, stroke_xor_threshold: f32) -> bool {
+        !self.same_subtitle_shape()
+            && (self.stroke_xor >= stroke_xor_threshold || self.mad >= mad_threshold)
     }
 }
 
@@ -184,27 +178,22 @@ fn has_neighbor_one(mask: &[u8], gw: usize, gh: usize, x: usize, y: usize) -> bo
 }
 
 /// Computes MAD, stroke-mask XOR/Jaccard, and ±1-cell dilated foreground glyph IoU.
-pub fn diff_signatures(a: &RoiSignature, b: &RoiSignature) -> FrameDiff {
+pub fn compare_signatures(a: &RoiSignature, b: &RoiSignature) -> SignatureDiff {
     let n = a.luma.len().min(b.luma.len());
     if n == 0 || a.grid_w != b.grid_w || a.grid_h != b.grid_h {
-        return FrameDiff {
+        return SignatureDiff {
             mad: 255.0,
             stroke_xor: 1.0,
-            stroke_jaccard_dist: 1.0,
             dilated_glyph_iou: 0.0,
         };
     }
 
     let mut abs_sum: u64 = 0;
     let mut xor_count: u32 = 0;
-    let mut union_count: u32 = 0;
 
     for i in 0..n {
         abs_sum += u64::from(a.luma[i].abs_diff(b.luma[i]));
-        let ma = a.stroke_mask[i];
-        let mb = b.stroke_mask[i];
-        xor_count += u32::from(ma ^ mb);
-        union_count += u32::from(ma | mb);
+        xor_count += u32::from(a.stroke_mask[i] ^ b.stroke_mask[i]);
     }
 
     // Compute dilated foreground glyph IoU when both frames have outlined glyph pixels
@@ -232,14 +221,9 @@ pub fn diff_signatures(a: &RoiSignature, b: &RoiSignature) -> FrameDiff {
     };
 
     let nf = n as f32;
-    FrameDiff {
+    SignatureDiff {
         mad: (abs_sum as f32) / nf,
         stroke_xor: (xor_count as f32) / nf,
-        stroke_jaccard_dist: if union_count < 6 {
-            0.0
-        } else {
-            (xor_count as f32) / (union_count as f32)
-        },
         dilated_glyph_iou,
     }
 }
@@ -313,15 +297,8 @@ pub fn lines_to_grid_bbox(
     GridBBox { gx0, gy0, gx1, gy1 }
 }
 
-#[derive(Copy, Clone, Debug, Default)]
-pub struct ActivePresence {
-    /// `0.0..=1.0` local match score measuring whether the confirmed subtitle's strokes/glyphs
-    /// inside `bbox` are STILL physically present on screen.
-    pub presence_score: f32,
-    /// True ONLY when the confirmed subtitle remains intact inside `bbox` AND no new subtitle
-    /// block sprouted outside `bbox`.
-    pub unchanged: bool,
-}
+/// Minimum fraction of template glyph cells still present for the same subtitle line.
+pub const GLYPH_MATCH_RECALL: f32 = 0.55;
 
 /// Fraction of the template's foreground glyph cells that still have a glyph cell within ±1 cell
 /// in `curr`. Background texture changes add/remove unrelated glyph cells but do not erase the
@@ -362,120 +339,6 @@ pub fn glyph_presence_ratio(
         0.0
     } else {
         matched as f32 / total as f32
-    }
-}
-
-/// Evaluates whether a previously OCR-confirmed subtitle (`confirmed` frozen reference signature
-/// inside tight `bbox`) is still present and unchanged in `curr`, immune to unrelated background
-/// edges elsewhere in the wide ROI and immune to slow fade-out drift.
-pub fn check_active_subtitle_presence(
-    confirmed: &RoiSignature,
-    bbox: GridBBox,
-    curr: &RoiSignature,
-) -> ActivePresence {
-    if confirmed.grid_w == 0
-        || confirmed.grid_w != curr.grid_w
-        || confirmed.grid_h != curr.grid_h
-        || confirmed.luma.len() != curr.luma.len()
-    {
-        return ActivePresence::default();
-    }
-
-    let gw = confirmed.grid_w as usize;
-    let gh = confirmed.grid_h as usize;
-    let x0 = (bbox.gx0 as usize).min(gw);
-    let y0 = (bbox.gy0 as usize).min(gh);
-    let x1 = (bbox.gx1 as usize).clamp(x0, gw);
-    let y1 = (bbox.gy1 as usize).clamp(y0, gh);
-    if x1 <= x0 || y1 <= y0 {
-        return ActivePresence::default();
-    }
-
-    let mut conf_glyphs = 0u32;
-    let mut curr_glyphs = 0u32;
-    let mut matched_conf_g = 0u32;
-    let mut matched_curr_g = 0u32;
-
-    let mut conf_strokes = 0u32;
-    let mut curr_strokes = 0u32;
-    let mut matched_conf_s = 0u32;
-    let mut matched_curr_s = 0u32;
-    let mut exact_stroke_xor = 0u32;
-    let mut exact_stroke_union = 0u32;
-
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let idx = y * gw + x;
-
-            let cg = confirmed.glyph_mask[idx] != 0;
-            let ng = curr.glyph_mask[idx] != 0;
-            if cg {
-                conf_glyphs += 1;
-                if has_neighbor_one(&curr.glyph_mask, gw, gh, x, y) {
-                    matched_conf_g += 1;
-                }
-            }
-            if ng {
-                curr_glyphs += 1;
-                if has_neighbor_one(&confirmed.glyph_mask, gw, gh, x, y) {
-                    matched_curr_g += 1;
-                }
-            }
-
-            let cs = confirmed.stroke_mask[idx] != 0;
-            let ns = curr.stroke_mask[idx] != 0;
-            if cs {
-                conf_strokes += 1;
-                if has_neighbor_one(&curr.stroke_mask, gw, gh, x, y) {
-                    matched_conf_s += 1;
-                }
-            }
-            if ns {
-                curr_strokes += 1;
-                if has_neighbor_one(&confirmed.stroke_mask, gw, gh, x, y) {
-                    matched_curr_s += 1;
-                }
-            }
-            exact_stroke_xor += u32::from(cs ^ ns);
-            exact_stroke_union += u32::from(cs | ns);
-        }
-    }
-
-    let score_s = if conf_strokes > 0 {
-        let recall_s = (matched_conf_s as f32) / (conf_strokes as f32);
-        let inter_s = 0.5 * (matched_conf_s as f32 + matched_curr_s as f32);
-        let union_s = (conf_strokes as f32 + curr_strokes as f32 - inter_s).max(1.0);
-        let iou_s = (inter_s / union_s).clamp(0.0, 1.0);
-        iou_s.min(recall_s)
-    } else {
-        0.0
-    };
-
-    let presence_score = if conf_glyphs >= 4 {
-        let recall_g = (matched_conf_g as f32) / (conf_glyphs as f32);
-        let inter_g = 0.5 * (matched_conf_g as f32 + matched_curr_g as f32);
-        let union_g = (conf_glyphs as f32 + curr_glyphs as f32 - inter_g).max(1.0);
-        let iou_g = (inter_g / union_g).clamp(0.0, 1.0);
-        0.68 * iou_g.min(recall_g) + 0.32 * score_s
-    } else {
-        score_s
-    };
-
-    // Detect if a DIFFERENT subtitle replaced the text at the exact same location
-    let text_mutated_in_place = exact_stroke_union >= 8
-        && ((exact_stroke_xor as f32) / (exact_stroke_union as f32)) > 0.52
-        && presence_score < 0.72;
-
-    // Detect if a substantial part of the current glyph geometry is new (a replacement line).
-    let unmatched_glyphs = curr_glyphs.saturating_sub(matched_curr_g);
-    let outside_burst = curr_glyphs >= 8
-        && unmatched_glyphs >= 6
-        && (unmatched_glyphs as f32) >= (curr_glyphs as f32) * 0.35;
-
-    let unchanged = presence_score >= 0.58 && !text_mutated_in_place && !outside_burst;
-    ActivePresence {
-        presence_score,
-        unchanged,
     }
 }
 
@@ -523,7 +386,7 @@ pub fn bbox_highpass_energy(sig: &RoiSignature, bbox: GridBBox) -> f32 {
 /// Compares high-pass (Laplacian) luma on the template's high-contrast cells so slow opacity ramps
 /// remain observable after binary glyph/stroke masks have already disappeared.
 #[derive(Copy, Clone, Debug, Default)]
-pub struct TemplateFadeEstimate {
+pub struct TemplateMatchEstimate {
     /// Projection magnitude onto the template's high-pass luma (`~1.0` at full opacity).
     pub opacity: f32,
     /// Spatial correlation between candidate and template high-pass textures.
@@ -532,11 +395,11 @@ pub struct TemplateFadeEstimate {
 
 /// Estimates the fade opacity/correlation of `candidate` relative to a peak `template` signature.
 /// Returns `None` when the signatures are incompatible or there are too few template cells.
-pub fn estimate_template_fade(
+pub fn estimate_template_match(
     template: &RoiSignature,
     bbox: GridBBox,
     candidate: &RoiSignature,
-) -> Option<TemplateFadeEstimate> {
+) -> Option<TemplateMatchEstimate> {
     let gw = template.grid_w as usize;
     let gh = template.grid_h as usize;
     if gw < 3
@@ -604,7 +467,7 @@ pub fn estimate_template_fade(
     }
     let correlation = dot / (template_sq * candidate_sq).sqrt();
     let opacity = (dot / template_sq).clamp(0.0, 2.0);
-    Some(TemplateFadeEstimate {
+    Some(TemplateMatchEstimate {
         opacity,
         correlation,
     })

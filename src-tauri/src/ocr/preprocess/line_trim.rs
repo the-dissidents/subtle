@@ -1,16 +1,12 @@
 use super::signature::{GridBBox, RoiSignature};
 
-/// Scans a single-line `SubtitleAnchor` signature horizontally to locate the tight `[trim_x, trim_w]`
-/// pixel span containing actual subtitle glyphs while pruning isolated edge-hugging background poles.
-/// Returns `None` in ~0.02 ms when the anchor strip contains no subtitle text!
-pub fn trim_anchor_line_horizontal_span(
-    sig: &RoiSignature,
-    line_w: u32,
-    line_h: u32,
-) -> Option<(u32, u32, GridBBox)> {
+/// Detects whether a single-line anchor signature contains subtitle-like foreground columns and
+/// returns their padded grid bounding box, pruning isolated edge poles and uniform mesh textures.
+/// Returns `None` when the strip has no distinct subtitle line.
+pub fn detect_subtitle_line(sig: &RoiSignature) -> Option<GridBBox> {
     let gw = sig.grid_w as usize;
     let gh = sig.grid_h as usize;
-    if gw < 8 || gh < 4 || line_w < 16 || line_h < 8 {
+    if gw < 8 || gh < 4 {
         return None;
     }
     if sig.glyph_count < 5 && sig.stroke_density < 0.010 {
@@ -152,18 +148,10 @@ pub fn trim_anchor_line_horizontal_span(
         }
     }
 
-    let bbox = GridBBox {
+    Some(GridBBox {
         gx0: (gx_min.saturating_sub(1)) as u32,
         gy0: 0,
         gx1: ((gx_max + 2).min(gw)) as u32,
         gy1: sig.grid_h,
-    };
-
-    let pad_px = (line_h * 3 / 4).clamp(12, 48);
-    let raw_x0 = ((gx_min as u64 * u64::from(line_w)) / (gw as u64)) as u32;
-    let raw_x1 = (((gx_max + 1) as u64 * u64::from(line_w)).div_ceil(gw as u64)) as u32;
-    let trim_x0 = raw_x0.saturating_sub(pad_px).min(line_w.saturating_sub(8));
-    let trim_x1 = (raw_x1 + pad_px).clamp((trim_x0 + 16).min(line_w), line_w);
-
-    Some((trim_x0, trim_x1 - trim_x0, bbox))
+    })
 }

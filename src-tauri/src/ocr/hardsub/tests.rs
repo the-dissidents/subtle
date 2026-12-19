@@ -50,7 +50,7 @@ fn binary_search_pinpoints_exact_millisecond_onset_and_offset_even_on_textured_b
     };
 
     let onset_idx =
-        binary_search_idle_onset_slot(&mut onset_slots, 10, &idle_anchor, Some(bbox));
+        find_onset_slot(&mut onset_slots, 10, &idle_anchor, bbox);
     assert_eq!(onset_idx, 6);
     assert!((onset_slots[onset_idx].time - 1.240).abs() < 1e-6);
 
@@ -58,7 +58,7 @@ fn binary_search_pinpoints_exact_millisecond_onset_and_offset_even_on_textured_b
         .map(|i| make_textured_slot(2.0 + f64::from(i) * 0.040, i < 4))
         .collect();
     let end_time =
-        estimate_fade_out_end(&mut offset_slots, 10, &confirmed_sig, bbox).unwrap();
+        estimate_line_end_time(&mut offset_slots, 10, &confirmed_sig, bbox).unwrap();
     assert!(
         (end_time - 2.160).abs() < 0.025,
         "expected offset near 2.160, got {end_time:.4}"
@@ -124,12 +124,12 @@ fn onset_delay_compensation_eliminates_sampling_and_fade_lag_without_leaking_to_
         })
         .collect();
     let hard_len = hard_slots.len();
-    let (idx_hard, comp_hard) = locate_compensated_onset(
+    let (idx_hard, comp_hard) = locate_onset_time(
         &mut hard_slots,
         hard_len,
         &idle_anchor,
         0.920,
-        Some(bbox),
+        bbox,
         0.040,
         0.0,
     );
@@ -153,12 +153,12 @@ fn onset_delay_compensation_eliminates_sampling_and_fade_lag_without_leaking_to_
         .map(|(i, &a)| make_moving_bg_fade_slot(1.000 + (i as f64) * 0.040, i + 1, a))
         .collect();
     let fade_len = fade_slots.len();
-    let (_, comp_fade) = locate_compensated_onset(
+    let (_, comp_fade) = locate_onset_time(
         &mut fade_slots,
         fade_len,
         &idle_anchor,
         0.960,
-        Some(bbox),
+        bbox,
         0.040,
         0.0,
     );
@@ -180,12 +180,12 @@ fn onset_delay_compensation_eliminates_sampling_and_fade_lag_without_leaking_to_
         .map(|(i, &a)| make_moving_bg_fade_slot(1.000 + (i as f64) * 0.040, i + 1, a))
         .collect();
     let slow_len = slow_slots.len();
-    let (_, comp_slow) = locate_compensated_onset(
+    let (_, comp_slow) = locate_onset_time(
         &mut slow_slots,
         slow_len,
         &idle_anchor,
         0.960,
-        Some(bbox),
+        bbox,
         0.040,
         0.0,
     );
@@ -237,7 +237,7 @@ fn transition_onset_uses_offset_boundary_for_direct_replacement() {
         .collect();
     let curr_sig = slots[7].ensure_signature().clone();
     let off_time = 1.10;
-    let onset = locate_transition_onset(&mut slots, 8, 3, off_time, &curr_sig, new_bbox, 0.040);
+    let onset = locate_transition_start(&mut slots, 8, 3, off_time, &curr_sig, new_bbox, 0.040);
     assert!(
         (onset - off_time).abs() < 1e-6,
         "direct replacement must start at offset boundary {off_time}, got {onset}"
@@ -255,7 +255,7 @@ fn transition_onset_uses_offset_boundary_for_direct_replacement() {
         })
         .collect();
     let gap_curr_sig = gap_slots[7].ensure_signature().clone();
-    let gap_onset = locate_transition_onset(
+    let gap_onset = locate_transition_start(
         &mut gap_slots,
         8,
         3,
