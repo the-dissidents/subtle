@@ -47,12 +47,12 @@ impl ScanWindow {
     }
 }
 
+/// Maximum seconds an active subtitle segment may go without OCR verification.
+const MAX_UNVERIFIED_SPAN_SEC: f64 = 1.25;
 /// MAD threshold (`0..255`) for idle-state onset detection.
 const IDLE_MAD_THRESH: f32 = 8.0;
 /// Stroke-mask XOR threshold (`0..1`) for idle-state onset detection.
 const IDLE_XOR_THRESH: f32 = 0.014;
-/// Maximum seconds an active subtitle segment may skip OCR before running a verification slice.
-const MAX_UNVERIFIED_SPAN_SEC: f64 = 1.25;
 /// Minimum spacing between frames buffered into the transition ring (`~31 fps` = frame-exact on
 /// 23.976 / 24 / 25 / 29.97 / 30 fps videos, and 33ms spacing skipping 50% of VRAM transfers on 60fps).
 /// Checked on `AVFrame::pts()` BEFORE GPU->CPU `HardwareDecoder::transfer_frame` with zero extra OCR!

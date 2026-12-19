@@ -1,0 +1,336 @@
+use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
+
+use ffmpeg::error::EAGAIN;
+use log::{info, warn};
+use tauri::ipc::Channel;
+
+use crate::media::{accel, demux, units};
+use crate::ocr::{
+    OcrAnchor, OcrEvent, OcrRoi,
+    engine::OcrSession,
+    postprocess::{self, FinalSrtCue, RawOcrCue},
+    preprocess::{
+        GrayBuffer, RoiExtractor, RoiSignature, compute_pixel_roi,
+        trim_anchor_line_horizontal_span,
+    },
+};
+
+use super::{
+    MIN_RING_SLOT_INTERVAL_SEC, RING_CAP, RoiSlot, ScanWindow, combine_multi_anchor_cues,
+};
+mod roi_ocr;
+mod state;
+use roi_ocr::CachedOcrOutput;
+use state::{AnchorTracker, CandidateSeg, TickContext, process_anchor_tick};
+
+use super::tracking::open_capped_video_decoder;
+
+/// Minimal anchor-locked pipeline:
+/// Keeps the existing frame-interest tracking and timing logic (coarse sampling, signature
+/// change detection, ring-buffer onset/offset search), but replaces the specialized line-crop
+/// pipeline with one simple operation: on each new/continuing segment trigger, run full
+/// DBNet detection + CTC recognition on the anchor ROI crop of that frame.
+#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_anchor_fast_pipeline(
+    path: &Path,
+    video_stream_index: i32,
+    anchors: &[OcrAnchor],
+    window: ScanWindow,
+    sample_fps: f64,
+    high_contrast: bool,
+    similarity_threshold: f64,
+    confidence_threshold: f32,
+    ocr_session: &mut OcrSession,
+    cancel_flag: &Arc<AtomicBool>,
+    channel: &Channel<OcrEvent>,
+) -> Result<Option<(String, usize)>, String> {
+    let mut demuxer = demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
+    let (stream_info, mut video_dec, hw_accel, nominal_frame_dur) =
+        open_capped_video_decoder(&demuxer, video_stream_index)?;
+
+    let frame_w = video_dec.width();
+    let frame_h = video_dec.height();
+    if frame_w == 0 || frame_h == 0 {
+        return Err("视频帧尺寸无效 (0x0)".to_string());
+    }
+
+    let total_duration = demuxer.duration().0.max(0.0);
+    let total_bytes = (demuxer.byte_size() as f64).max(1.0);
+    let timebase = stream_info.timebase();
+    let target_stream_idx = stream_info.index();
+    let coarse_interval = 1.0 / sample_fps.clamp(1.0, 8.0);
+    let ring_slot_interval = MIN_RING_SLOT_INTERVAL_SEC.min(coarse_interval * 0.5);
+    info!(
+        "hardsub: fast pipeline start stream={} frame={}x{} anchors={} sample_fps={:.2} coarse_interval={:.3}s ring_interval={:.3}s high_contrast={} similarity={:.2} confidence={:.2} range={:.2}..{}",
+        target_stream_idx,
+        frame_w,
+        frame_h,
+        anchors.len(),
+        sample_fps,
+        coarse_interval,
+        ring_slot_interval,
+        high_contrast,
+        similarity_threshold,
+        confidence_threshold,
+        window.t_start,
+        window.t_end.map_or_else(|| "end".to_string(), |end| format!("{end:.2}"))
+    );
+
+    // Jump straight to the user-selected start point (skipping OP / earlier content entirely)
+    let hit_end = std::cell::Cell::new(false);
+    if window.t_start > 0.5 {
+        let _ = demuxer.seek_stream(units::Seconds(window.t_start), &stream_info);
+        video_dec.flush();
+    }
+
+    let mut trackers: Vec<AnchorTracker> = anchors
+        .iter()
+        .map(|a| {
+            let roi = OcrRoi {
+                x: a.x,
+                y: a.y,
+                width: a.width,
+                height: a.height,
+            };
+            let px = compute_pixel_roi(frame_w, frame_h, &roi);
+            let bytes = (px.2 as usize) * (px.3 as usize);
+            AnchorTracker {
+                px_roi: px,
+                ring: (0..RING_CAP)
+                    .map(|_| RoiSlot {
+                        time: 0.0,
+                        gray: GrayBuffer::with_capacity(bytes),
+                        sig: RoiSignature::default(),
+                        has_sig: false,
+                    })
+                    .collect(),
+                ring_len: 0,
+                idle_anchor_sig: RoiSignature::default(),
+                last_idle_time: f64::NEG_INFINITY,
+                last_active_time: f64::NEG_INFINITY,
+                prev_seg_end: window.t_start,
+                has_anchor: false,
+                active: None,
+            }
+        })
+        .collect();
+
+    let mut roi_extractor = RoiExtractor::new();
+    let mut segments: Vec<CandidateSeg> = Vec::new();
+    let mut recognized_valid_slices = 0usize;
+    let mut ocr_rgb_buf = image::RgbImage::new(1, 1);
+
+    let mut last_buffered_time = f64::NEG_INFINITY;
+    let mut last_coarse_time = f64::NEG_INFINITY;
+    let mut last_seen_frame_time = 0.0f64;
+    let mut has_seen_frame = false;
+    let mut live_frame_dur = nominal_frame_dur;
+
+    let mut decoded_frame = ffmpeg::frame::Video::empty();
+    let mut sw_frame = ffmpeg::frame::Video::empty();
+    let pipeline_start = Instant::now();
+    let mut last_report = Instant::now();
+    let mut last_detection_report: Option<Instant> = None;
+    let mut ocr_cache: Option<CachedOcrOutput> = None;
+
+    let mut step_frame = |decoded_raw: &ffmpeg::frame::Video,
+                          pkt_pos: isize|
+     -> Result<bool, String> {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+
+        // Read PTS BEFORE transferring hardware GPU surface to CPU RAM!
+        let raw_ts = decoded_raw.pts().unwrap_or(decoded_raw.packet().dts);
+        let frame_time = units::Timestamp(raw_ts).to_seconds(timebase).0;
+        if !frame_time.is_finite() || frame_time < -0.5 {
+            return Ok(true);
+        }
+        let frame_time = frame_time.max(0.0);
+        if frame_time + 0.02 < window.t_start {
+            return Ok(true);
+        }
+        if window.is_past_end(frame_time) {
+            hit_end.set(true);
+            return Ok(true);
+        }
+        if frame_time + 0.000_5 < last_seen_frame_time && last_buffered_time.is_finite() {
+            return Ok(true);
+        }
+        if has_seen_frame {
+            let dt = frame_time - last_seen_frame_time;
+            if (0.008..=0.090).contains(&dt) {
+                live_frame_dur = 0.85 * live_frame_dur + 0.15 * dt;
+            }
+        }
+        has_seen_frame = true;
+        last_seen_frame_time = frame_time;
+
+        let is_coarse_due = (frame_time - last_coarse_time) >= coarse_interval;
+        if !is_coarse_due && (frame_time - last_buffered_time) < ring_slot_interval {
+            return Ok(true);
+        }
+
+        let frame: &ffmpeg::frame::Video =
+            if hw_accel.is_some() && accel::HardwareDecoder::is_hw_frame(decoded_raw) {
+                if let Err(e) = accel::HardwareDecoder::transfer_frame(decoded_raw, &mut sw_frame) {
+                    warn!("hardsub::run_anchor_fast_pipeline: hw frame transfer failed: {e}");
+                    return Ok(true);
+                }
+                &sw_frame
+            } else {
+                decoded_raw
+            };
+        last_buffered_time = frame_time;
+
+        for tr in &mut trackers {
+            if tr.ring_len == RING_CAP {
+                let mut keep = 0usize;
+                for src_i in (1..RING_CAP).step_by(2) {
+                    tr.ring.swap(keep, src_i);
+                    keep += 1;
+                }
+                tr.ring_len = keep;
+            }
+            let slot = &mut tr.ring[tr.ring_len];
+            roi_extractor.extract(frame, tr.px_roi, &mut slot.gray)?;
+            slot.time = frame_time;
+            slot.has_sig = false;
+            tr.ring_len += 1;
+        }
+
+        if !is_coarse_due {
+            return Ok(true);
+        }
+        last_coarse_time = frame_time;
+
+        for (a_idx, tr) in trackers.iter_mut().enumerate() {
+            let curr_idx = tr.ring_len - 1;
+            let curr_sig = tr.ring[curr_idx].ensure_signature().clone();
+            let (_, _, rw, rh) = tr.px_roi;
+            let trimmed = trim_anchor_line_horizontal_span(&curr_sig, rw, rh);
+            let mut ctx = TickContext {
+                frame_time,
+                frame,
+                frame_size: (frame_w, frame_h),
+                window,
+                coarse_interval,
+                live_frame_dur,
+                high_contrast,
+                confidence_threshold,
+                ocr_session,
+                roi_extractor: &mut roi_extractor,
+                ocr_rgb_buf: &mut ocr_rgb_buf,
+                cancel_flag: cancel_flag.as_ref(),
+                ocr_cache: &mut ocr_cache,
+                channel,
+                last_detection_report: &mut last_detection_report,
+                recognized_valid_slices: &mut recognized_valid_slices,
+            };
+            process_anchor_tick(a_idx, tr, &mut segments, curr_sig, trimmed, &mut ctx)?;
+        }
+
+        if last_report.elapsed() >= Duration::from_millis(100) {
+            let prog = if total_duration > 0.0 || window.t_end.is_some() {
+                window.progress(frame_time, total_duration)
+            } else if pkt_pos > 0 {
+                ((pkt_pos as f64) / total_bytes).clamp(0.0, 0.99)
+            } else {
+                0.0
+            };
+            let wall = pipeline_start.elapsed().as_secs_f64().max(0.001);
+            let processed = (frame_time - window.t_start).max(0.0);
+            let _ = channel.send(OcrEvent::Progress {
+                progress: prog,
+                current_time: frame_time,
+                recognized_count: recognized_valid_slices,
+                speed_up: processed / wall,
+            });
+            last_report = Instant::now();
+        }
+
+        Ok(true)
+    };
+
+    let mut cancelled = false;
+    'scan: while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
+        if cancel_flag.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        if hit_end.get() {
+            break;
+        }
+        if pkt_stream_idx != target_stream_idx {
+            continue;
+        }
+        let pkt_pos = packet.position();
+        match video_dec.send_packet(&packet) {
+            Ok(()) | Err(ffmpeg::Error::Other { errno: EAGAIN }) => {}
+            Err(_) => continue,
+        }
+        while video_dec.receive_frame(&mut decoded_frame).is_ok() {
+            if !step_frame(&decoded_frame, pkt_pos)? {
+                cancelled = true;
+                break 'scan;
+            }
+            if hit_end.get() {
+                break;
+            }
+        }
+    }
+
+    if !cancelled {
+        let _ = video_dec.send_eof();
+        while !hit_end.get() && video_dec.receive_frame(&mut decoded_frame).is_ok() {
+            if !step_frame(&decoded_frame, -1)? {
+                break;
+            }
+        }
+    }
+
+    let end_cap = window.t_end.unwrap_or(f64::INFINITY);
+    for tr in &mut trackers {
+        if let Some(trailing) = tr.active.take() {
+            segments[trailing.seg_id].end =
+                last_seen_frame_time.min(end_cap).max(trailing.start + 0.08);
+        }
+    }
+
+    let total_segments = segments.len();
+    let mut per_anchor_raw: Vec<Vec<RawOcrCue>> = vec![Vec::new(); anchors.len()];
+    for seg in segments {
+        if let Some(recognized) = seg.text {
+            per_anchor_raw[seg.anchor_idx].push(RawOcrCue {
+                start: seg.start,
+                end: seg.end,
+                text: recognized.text,
+                confidence: recognized.confidence,
+            });
+        }
+    }
+    let per_anchor_final: Vec<Vec<FinalSrtCue>> = per_anchor_raw
+        .into_iter()
+        .map(|cues| postprocess::merge_and_filter_cues_minimal(cues, confidence_threshold))
+        .collect();
+
+    let per_anchor_counts: Vec<usize> = per_anchor_final.iter().map(Vec::len).collect();
+    let final_cues = combine_multi_anchor_cues(per_anchor_final);
+    let count = final_cues.len();
+    info!(
+        "hardsub: fast pipeline summary segments={} valid_slices={} per_anchor_cues={:?} final_cues={} elapsed={:.2}s",
+        total_segments,
+        recognized_valid_slices,
+        per_anchor_counts,
+        count,
+        pipeline_start.elapsed().as_secs_f64()
+    );
+    let srt = postprocess::format_srt(&final_cues);
+    Ok(Some((srt, count)))
+}

@@ -449,6 +449,46 @@ pub fn check_active_subtitle_presence(
     }
 }
 
+#[inline]
+fn luma_highpass(sig: &RoiSignature, idx: usize, gw: usize) -> f32 {
+    let c = f32::from(sig.luma[idx]);
+    let left = f32::from(sig.luma[idx - 1]);
+    let right = f32::from(sig.luma[idx + 1]);
+    let up = f32::from(sig.luma[idx - gw]);
+    let down = f32::from(sig.luma[idx + gw]);
+    c - 0.25 * (left + right + up + down)
+}
+
+/// Mean absolute high-pass luma energy inside `bbox`, used to detect the end of a fade-in ramp.
+pub fn bbox_highpass_energy(sig: &RoiSignature, bbox: GridBBox) -> f32 {
+    let gw = sig.grid_w as usize;
+    let gh = sig.grid_h as usize;
+    if gw < 3 || gh < 3 || sig.luma.len() < gw * gh {
+        return 0.0;
+    }
+    let x0 = (bbox.gx0 as usize).clamp(1, gw.saturating_sub(1));
+    let y0 = (bbox.gy0 as usize).clamp(1, gh.saturating_sub(1));
+    let x1 = (bbox.gx1 as usize).clamp(x0, gw.saturating_sub(1));
+    let y1 = (bbox.gy1 as usize).clamp(y0, gh.saturating_sub(1));
+    if x1 <= x0 || y1 <= y0 {
+        return 0.0;
+    }
+    let mut sum = 0.0f32;
+    let mut count = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let idx = y * gw + x;
+            sum += luma_highpass(sig, idx, gw).abs();
+            count += 1;
+        }
+    }
+    if count == 0 {
+        0.0
+    } else {
+        sum / count as f32
+    }
+}
+
 /// Counts newly emerged foreground glyph-core cells in `curr` that were NOT present near the
 /// same coordinates in `idle_anchor` (catches short 2-character subtitle onsets on static backgrounds).
 pub fn count_emerged_glyph_cells(idle_anchor: &RoiSignature, curr: &RoiSignature) -> u32 {

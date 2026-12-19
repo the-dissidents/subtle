@@ -18,8 +18,15 @@ pub struct FinalSrtCue {
     pub text: String,
 }
 
-/// Trim text, drop empty/low-confidence cues, and merge adjacent cues only when
-/// their trimmed text is identical and the gap is at most 0.5 s.
+pub(crate) fn canonical_text_key(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Trim text, drop empty/low-confidence cues, and merge adjacent cues when their
+/// punctuation/whitespace-normalized text matches and the gap is at most 0.5 s.
 pub fn merge_and_filter_cues_minimal(
     cues: Vec<RawOcrCue>,
     min_confidence: f32,
@@ -41,10 +48,13 @@ pub fn merge_and_filter_cues_minimal(
             continue;
         }
         if let Some(prev) = out.last_mut()
-            && prev.text == text
             && start <= prev.end + 0.5
+            && canonical_text_key(&prev.text) == canonical_text_key(&text)
         {
             prev.end = prev.end.max(end);
+            if text.chars().count() > prev.text.chars().count() {
+                prev.text = text;
+            }
             continue;
         }
         if let Some(prev) = out.last()
@@ -135,6 +145,42 @@ mod tests {
         assert!((out[0].start - 1.0).abs() < 1e-9);
         assert!((out[0].end - 2.0).abs() < 1e-9);
         assert_eq!(out[1].text, "world");
+    }
+
+    #[test]
+    fn minimal_merge_joins_spacing_and_punctuation_variants_preferring_full_form() {
+        let cues = vec![
+            RawOcrCue {
+                start: 1.0,
+                end: 2.0,
+                text: "ofunprecedented force.".to_string(),
+                confidence: 0.99,
+            },
+            RawOcrCue {
+                start: 2.0,
+                end: 3.0,
+                text: "of unprecedented force.".to_string(),
+                confidence: 0.97,
+            },
+            RawOcrCue {
+                start: 3.0,
+                end: 4.0,
+                text: "On the American side".to_string(),
+                confidence: 0.99,
+            },
+            RawOcrCue {
+                start: 4.0,
+                end: 5.0,
+                text: "On the American side.".to_string(),
+                confidence: 0.98,
+            },
+        ];
+        let out = merge_and_filter_cues_minimal(cues, 0.5);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].text, "of unprecedented force.");
+        assert_eq!(out[1].text, "On the American side.");
+        assert!((out[0].start - 1.0).abs() < 1e-9);
+        assert!((out[0].end - 3.0).abs() < 1e-9);
     }
 
     #[test]
