@@ -8,8 +8,8 @@ use crate::{
     db_postprocess::{DbPostProcess, DbPostProcessConfig},
     geometry::Quad,
     image_ops::{
-        apply_vertical_padding, crop_perspective, resize_image_within_bounds,
-        resize_to_multiple_for_det, rgb_to_nchw,
+        apply_vertical_padding, crop_perspective, prepare_det_input, resize_image_within_bounds,
+        rgb_to_nchw,
     },
     model::ModelPaths,
     session::{SessionOptions, build_session},
@@ -45,7 +45,7 @@ impl DetectorConfig {
             thresh: 0.34,
             box_thresh: 0.56,
             max_candidates: 1000,
-            unclip_ratio: 1.6,
+            unclip_ratio: 0.8,
             min_size: 3,
         }
     }
@@ -145,8 +145,10 @@ impl Detector {
         let candidates = self.detect_candidates(&det_image)?;
         let mut out = Vec::with_capacity(candidates.len());
         for (mut quad, score) in candidates {
-            let crop = crop_perspective(&det_image, &quad)?;
             map_back(&mut quad, ratio_w, ratio_h, padding_top, image.dimensions());
+            // Crop from the original-resolution image after mapping boxes back so small glyphs
+            // retain detail instead of being cropped from the downscaled detector input.
+            let crop = crop_perspective(image, &quad)?;
             out.push(DetectedLine {
                 bbox: quad,
                 score,
@@ -157,8 +159,8 @@ impl Detector {
     }
 
     fn detect_candidates(&mut self, det_image: &RgbImage) -> Result<Vec<(Quad, f32)>> {
-        let input = resize_to_multiple_for_det(det_image, self.config.limit_side_len);
-        let tensor: Array4<f32> = rgb_to_nchw(&input, self.config.mean, self.config.std);
+        let input = prepare_det_input(det_image, self.config.limit_side_len);
+        let tensor: Array4<f32> = rgb_to_nchw(&input.image, self.config.mean, self.config.std);
         let tensor_ref = TensorRef::from_array_view(&tensor)
             .map_err(|e| anyhow::anyhow!("failed to build detection input tensor: {e}"))?;
         let outputs = self
@@ -179,12 +181,28 @@ impl Detector {
                 array.ndim()
             );
         }
-        let candidates = self
-            .postprocess
-            .process(array, det_image.width(), det_image.height())?;
+        let candidates = self.postprocess.process(
+            array,
+            input.image.width(),
+            input.image.height(),
+        )?;
+        let (content_w, content_h) = input.content_size;
+        let (pad_left, pad_top) = input.pad_offset;
+        let scale_x = det_image.width() as f32 / content_w.max(1) as f32;
+        let scale_y = det_image.height() as f32 / content_h.max(1) as f32;
         Ok(candidates
             .into_iter()
-            .map(|candidate| (candidate.bbox, candidate.score))
+            .filter_map(|candidate| {
+                let mut quad = candidate.bbox;
+                for point in &mut quad.points {
+                    point[0] = (point[0] - pad_left as f32).max(0.0) * scale_x;
+                    point[1] = (point[1] - pad_top as f32).max(0.0) * scale_y;
+                }
+                if quad.width_f32() <= 1.0 || quad.height_f32() <= 1.0 {
+                    return None;
+                }
+                Some((quad, candidate.score))
+            })
             .collect())
     }
 }

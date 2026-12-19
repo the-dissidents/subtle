@@ -40,14 +40,18 @@ use tauri::{State, ipc};
 
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 mod preview;
+#[cfg(all(debug_assertions, not(all(target_os = "macos", target_arch = "x86_64"))))]
+mod cli;
 mod registry;
 mod types;
 
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const OCR_UNAVAILABLE_MESSAGE: &str = "OCR is not available on Intel Macs";
 
+#[cfg(all(debug_assertions, not(all(target_os = "macos", target_arch = "x86_64"))))]
+pub use cli::try_run as run_debug_cli;
 pub use registry::OcrTaskRegistry;
-pub use types::{OcrAnchor, OcrEvent, OcrLanguageInfo, OcrTaskConfig};
+pub use types::{OcrAnchor, OcrDetectedBox, OcrEvent, OcrLanguageInfo, OcrTaskConfig};
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub use types::{OcrRoi, OcrSourceConfig, resolve_time_range};
 

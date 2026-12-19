@@ -4,7 +4,7 @@ mod types;
 mod tests;
 
 pub use session::OcrSession;
-pub use types::OcrLineBox;
+pub use types::{OcrFrameOutput, OcrLineBox};
 
 /// Self-contained multilingual presets (50+ languages, zero OS language pack dependency).
 pub const PRESET_LANGUAGES: &[(&str, &str)] = &[

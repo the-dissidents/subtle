@@ -20,11 +20,12 @@ pub struct OcrLineBox {
 pub struct OcrTextBlock {
     pub text: String,
     pub confidence: f32,
+    pub bbox: OcrLineBox,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct OcrFrameOutput {
     pub text: String,
     pub confidence: f32,
-    pub lines: Vec<OcrLineBox>,
+    pub blocks: Vec<OcrTextBlock>,
 }

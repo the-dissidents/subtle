@@ -8,7 +8,14 @@ import { CircleXIcon, RotateCcwIcon, ScanTextIcon } from '@lucide/svelte';
 import DialogBase from '../DialogBase.svelte';
 import TimestampInput from '../TimestampInput.svelte';
 import { Basic } from '../Basic';
-import { MAPI, type OcrAnchor, type OcrLanguageInfo, type OcrRoi } from '../API';
+import {
+  MAPI,
+  type OcrAnchor,
+  type OcrDetectedBox,
+  type OcrLanguageInfo,
+  type OcrPreviewFrame,
+  type OcrRoi,
+} from '../API';
 import { Memorized } from '$lib/config/MemorizedValue.svelte';
 import { Playback } from '$lib/frontend/Playback';
 import type { Subtitles } from '$lib/core/Subtitles.svelte';
@@ -109,6 +116,7 @@ let autoDetectRoi = $state<boolean>(savedSettings.get().autoDetectRoi ?? true);
 let roi = $state<OcrRoi>(clampOcrRoi(savedSettings.get().roi));
 let detectedAnchors = $state<OcrAnchor[]>([]);
 let isProbingAnchors = $state<boolean>(false);
+let isAutoProbingAnchors = $state<boolean>(false);
 
 let previewTime = $state<number>(
   Playback.position > 0.05
@@ -164,6 +172,15 @@ let cancelWaiter: (() => void) | null = null;
 // Coalesced single-flight preview loader so scrubbing slider never queues excess backend calls.
 let previewFetchBusy = false;
 let pendingPreviewTime: number | null = null;
+
+// Live detection visualization during OCR work: refresh at a throttled interval to avoid
+// disrupting the backend scan with frequent preview-frame grabs.
+const LIVE_PREVIEW_INTERVAL_MS = 1000;
+let livePreviewTimer: ReturnType<typeof setInterval> | undefined;
+let livePreviewBusy = false;
+let livePreviewSeq = 0;
+let latestDetection: { time: number; boxes: OcrDetectedBox[] } | null = null;
+let liveDetectedBoxes = $state<OcrDetectedBox[]>([]);
 
 const selectedLangInfo = $derived(languages.find((l) => l.tag === language));
 const roiPixelSummary = $derived.by(() => {
@@ -242,6 +259,55 @@ async function runAnchorProbePreview() {
   }
 }
 
+function renderPreviewFrame(frame: OcrPreviewFrame) {
+  displayResolution = [frame.displayWidth, frame.displayHeight];
+  if (previewCanvas) {
+    previewCanvas.width = frame.width;
+    previewCanvas.height = frame.height;
+    const ctx = previewCanvas.getContext('2d');
+    if (ctx) {
+      const imgData = new ImageData(frame.rgba, frame.width, frame.height);
+      ctx.putImageData(imgData, 0, 0);
+    }
+  }
+}
+
+async function refreshLivePreview() {
+  if (!isRunning || livePreviewBusy || !videoPath || !hasVideoStream) return;
+  const detection = latestDetection;
+  if (!detection) return;
+
+  livePreviewBusy = true;
+  const seq = livePreviewSeq;
+  try {
+    const frame = await MAPI.ocrGrabPreviewFrame(videoPath, -1, detection.time, 960);
+    if (seq !== livePreviewSeq || !isRunning) return;
+    renderPreviewFrame(frame);
+    previewTime = frame.time;
+    liveDetectedBoxes = detection.boxes;
+  } catch {
+    // Live preview is best-effort; do not disturb OCR with preview errors.
+  } finally {
+    if (seq === livePreviewSeq) livePreviewBusy = false;
+  }
+}
+
+function stopLivePreview() {
+  if (livePreviewTimer !== undefined) {
+    clearInterval(livePreviewTimer);
+    livePreviewTimer = undefined;
+  }
+  livePreviewSeq += 1;
+  livePreviewBusy = false;
+  latestDetection = null;
+  liveDetectedBoxes = [];
+}
+
+function startLivePreview() {
+  stopLivePreview();
+  livePreviewTimer = setInterval(() => void refreshLivePreview(), LIVE_PREVIEW_INTERVAL_MS);
+}
+
 async function requestPreviewFrame(targetTime: number) {
   if (!videoPath || !hasVideoStream) return;
   const clamped = Math.max(0, Math.min(mediaDuration > 0 ? mediaDuration : targetTime, targetTime));
@@ -262,16 +328,7 @@ async function requestPreviewFrame(targetTime: number) {
     nextToLoad = null;
     try {
       const frame = await MAPI.ocrGrabPreviewFrame(videoPath, -1, t, 960);
-      displayResolution = [frame.displayWidth, frame.displayHeight];
-      if (previewCanvas) {
-        previewCanvas.width = frame.width;
-        previewCanvas.height = frame.height;
-        const ctx = previewCanvas.getContext('2d');
-        if (ctx) {
-          const imgData = new ImageData(frame.rgba, frame.width, frame.height);
-          ctx.putImageData(imgData, 0, 0);
-        }
-      }
+      renderPreviewFrame(frame);
       frameError = '';
     } catch (e) {
       frameError = String(e);
@@ -419,6 +476,8 @@ async function startOcr() {
   progressSpeedUp = 0;
   isCancelling = false;
   isRunning = true;
+  isAutoProbingAnchors = mode === 'hardSub' && autoDetectRoi && detectedAnchors.length === 0;
+  startLivePreview();
 
   taskSeq += 1;
   const taskId = taskSeq;
@@ -461,6 +520,10 @@ async function startOcr() {
             break;
           case 'anchorsDetected':
             detectedAnchors = ev.data.anchors;
+            isAutoProbingAnchors = false;
+            break;
+          case 'detectedBoxes':
+            latestDetection = { time: ev.data.time, boxes: ev.data.boxes };
             break;
           case 'notice':
             noticeMessage = ev.data.message;
@@ -468,7 +531,9 @@ async function startOcr() {
           case 'cancelled': {
             isRunning = false;
             isCancelling = false;
+            isAutoProbingAnchors = false;
             activeTaskId = null;
+            stopLivePreview();
             if (ev.data.cueCount > 0) {
               recognizedCount = ev.data.cueCount;
             }
@@ -489,7 +554,9 @@ async function startOcr() {
           case 'error':
             isRunning = false;
             isCancelling = false;
+            isAutoProbingAnchors = false;
             activeTaskId = null;
+            stopLivePreview();
             errorMessage = ev.data.message;
             {
               const waiter = cancelWaiter;
@@ -502,7 +569,9 @@ async function startOcr() {
             recognizedCount = ev.data.cueCount;
             isRunning = false;
             isCancelling = false;
+            isAutoProbingAnchors = false;
             activeTaskId = null;
+            stopLivePreview();
 
             const parsed = parseOcrSrtToSubtitles(ev.data.srt);
             if (!parsed || parsed.entries.length === 0) {
@@ -519,7 +588,9 @@ async function startOcr() {
   } catch (e) {
     isRunning = false;
     isCancelling = false;
+    isAutoProbingAnchors = false;
     activeTaskId = null;
+    stopLivePreview();
     errorMessage = String(e);
   }
 }
@@ -576,6 +647,7 @@ onMount(async () => {
     if (activeTaskId === pendingTaskId) activeTaskId = null;
     cancelWaiter = null;
   }
+  stopLivePreview();
   close(completedSubs);
 });
 </script>
@@ -874,6 +946,14 @@ onMount(async () => {
           </div>
         {/if}
 
+        {#each liveDetectedBoxes as box}
+          <div
+            class="detected-box"
+            style="left: {box.x * 100}%; top: {box.y * 100}%; width: {box.width * 100}%; height: {box.height * 100}%;"
+            title={`${box.text} (${box.confidence.toFixed(3)})`}
+          ></div>
+        {/each}
+
         {#if frameLoading}
           <div class="stage-badge">{$_('ocrdialog.loading-frame')}</div>
         {/if}
@@ -925,7 +1005,7 @@ onMount(async () => {
         {$_('ocrdialog.current-timestamp')}：<code>{Basic.formatTimestamp(progressTimestamp)}</code>
       </span>
       <span>
-        {#if isProbingAnchors}
+        {#if isProbingAnchors || isAutoProbingAnchors}
           {$_('ocrdialog.probed-frames')}：<strong>{recognizedCount}</strong>
         {:else}
           {$_('ocrdialog.recognized-count')}：<strong>{recognizedCount}</strong>
@@ -1185,6 +1265,14 @@ onMount(async () => {
     width: 100%;
     height: 100%;
     object-fit: fill;
+  }
+
+  .detected-box {
+    position: absolute;
+    border: 2px solid #f59e0b;
+    background: rgba(245, 158, 11, 0.12);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
   }
 
   .mask {

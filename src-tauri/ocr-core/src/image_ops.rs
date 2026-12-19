@@ -21,8 +21,8 @@ pub(crate) fn resize_image_within_bounds(
 
     if original_w.max(original_h) > max_side_len {
         let ratio = max_side_len as f32 / original_w.max(original_h) as f32;
-        let w = round_to_multiple((original_w as f32 * ratio) as u32, 32).max(32);
-        let h = round_to_multiple((original_h as f32 * ratio) as u32, 32).max(32);
+        let w = ((original_w as f32 * ratio).round() as u32).max(1);
+        let h = ((original_h as f32 * ratio).round() as u32).max(1);
         current = Cow::Owned(imageops::resize(
             current.as_ref(),
             w,
@@ -34,8 +34,8 @@ pub(crate) fn resize_image_within_bounds(
     let (w, h) = current.dimensions();
     if w.min(h) < min_side_len {
         let ratio = min_side_len as f32 / w.min(h) as f32;
-        let new_w = round_to_multiple((w as f32 * ratio) as u32, 32).max(32);
-        let new_h = round_to_multiple((h as f32 * ratio) as u32, 32).max(32);
+        let new_w = ((w as f32 * ratio).round() as u32).max(1);
+        let new_h = ((h as f32 * ratio).round() as u32).max(1);
         current = Cow::Owned(imageops::resize(
             current.as_ref(),
             new_w,
@@ -52,42 +52,83 @@ pub(crate) fn resize_image_within_bounds(
     ))
 }
 
-#[allow(clippy::float_cmp)]
 pub(crate) fn apply_vertical_padding(
     img: &RgbImage,
-    width_height_ratio: f32,
+    _width_height_ratio: f32,
     min_height: u32,
 ) -> (Cow<'_, RgbImage>, u32) {
     let (w, h) = img.dimensions();
-    let use_limit_ratio =
-        width_height_ratio != -1.0 && w as f32 / h.max(1) as f32 > width_height_ratio;
-    if h > min_height && !use_limit_ratio {
+    // Only pad genuinely short images up to `min_height`. Wide, thin subtitle strips are common
+    // here, and padding them vertically to force a width/height ratio shrinks the glyphs and
+    // produces detector boxes spanning the whole strip.
+    if h >= min_height {
         return (Cow::Borrowed(img), 0);
     }
 
-    let base_h = if width_height_ratio == -1.0 {
-        min_height
-    } else {
-        (w as f32 / width_height_ratio) as u32
-    };
-    let new_h = base_h.max(min_height).saturating_mul(2);
-    let padding_h = new_h.abs_diff(h) / 2;
+    let padding_h = (min_height - h) / 2;
     let padded_h = h.saturating_add(padding_h.saturating_mul(2));
     let mut out = ImageBuffer::from_pixel(w, padded_h, Rgb([0, 0, 0]));
     imageops::replace(&mut out, img, 0, i64::from(padding_h));
     (Cow::Owned(out), padding_h)
 }
 
-pub(crate) fn resize_to_multiple_for_det(img: &RgbImage, limit_side_len: u32) -> RgbImage {
-    let (w, h) = img.dimensions();
-    let ratio = if w.max(h) > limit_side_len {
-        limit_side_len as f32 / w.max(h) as f32
+pub(crate) struct DetInput {
+    pub(crate) image: RgbImage,
+    pub(crate) content_size: (u32, u32),
+    pub(crate) pad_offset: (u32, u32),
+}
+
+/// Prepares a detector input whose dimensions are multiples of 32 without distorting the aspect
+/// ratio: resize proportionally (if still over the side limit) and pad the remaining rows/columns
+/// by replicating border pixels. Independent size rounding of very short crops badly distorts
+/// aspect ratio and makes the detector unreliable.
+pub(crate) fn prepare_det_input(img: &RgbImage, limit_side_len: u32) -> DetInput {
+    let (original_w, original_h) = img.dimensions();
+    let ratio = if original_w.max(original_h) > limit_side_len {
+        limit_side_len as f32 / original_w.max(original_h) as f32
     } else {
         1.0
     };
-    let resize_w = round_to_multiple((w as f32 * ratio) as u32, 32).max(32);
-    let resize_h = round_to_multiple((h as f32 * ratio) as u32, 32).max(32);
-    imageops::resize(img, resize_w, resize_h, imageops::FilterType::Triangle)
+    let content_w = ((original_w as f32 * ratio).round() as u32).max(1);
+    let content_h = ((original_h as f32 * ratio).round() as u32).max(1);
+    let content = if content_w == original_w && content_h == original_h {
+        Cow::Borrowed(img)
+    } else {
+        Cow::Owned(imageops::resize(
+            img,
+            content_w,
+            content_h,
+            imageops::FilterType::Triangle,
+        ))
+    };
+
+    let padded_w = content_w.div_ceil(32).saturating_mul(32).max(32);
+    let padded_h = content_h.div_ceil(32).saturating_mul(32).max(32);
+    let pad_left = (padded_w - content_w) / 2;
+    let pad_top = (padded_h - content_h) / 2;
+    if padded_w == content_w && padded_h == content_h {
+        return DetInput {
+            image: content.into_owned(),
+            content_size: (content_w, content_h),
+            pad_offset: (0, 0),
+        };
+    }
+
+    let mut out = RgbImage::new(padded_w, padded_h);
+    let max_x = content_w.saturating_sub(1);
+    let max_y = content_h.saturating_sub(1);
+    for y in 0..padded_h {
+        let sy = y.saturating_sub(pad_top).min(max_y);
+        for x in 0..padded_w {
+            let sx = x.saturating_sub(pad_left).min(max_x);
+            out.put_pixel(x, y, *content.get_pixel(sx, sy));
+        }
+    }
+    DetInput {
+        image: out,
+        content_size: (content_w, content_h),
+        pad_offset: (pad_left, pad_top),
+    }
 }
 
 pub(crate) fn rgb_to_nchw(img: &RgbImage, mean: [f32; 3], std: [f32; 3]) -> Array4<f32> {
@@ -188,22 +229,23 @@ fn replicate_border(img: &RgbImage, pad: u32) -> RgbImage {
     out
 }
 
-pub(crate) fn round_to_multiple(value: u32, divisor: u32) -> u32 {
-    ((value.saturating_add(divisor / 2)) / divisor) * divisor
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn resize_preserves_aspect_and_alignment() {
+    fn resize_preserves_aspect_and_det_padding_preserves_it_too() {
         let img = RgbImage::new(1000, 500);
         let (resized, ratio_w, ratio_h) = resize_image_within_bounds(&img, 48, 600).unwrap();
-        assert_eq!(resized.width() % 32, 0);
-        assert_eq!(resized.height() % 32, 0);
-        assert!(resized.width() <= 640);
+        assert_eq!(resized.dimensions(), (600, 300));
         assert!((ratio_w - 1000.0 / resized.width() as f32).abs() < 1e-4);
         assert!((ratio_h - 500.0 / resized.height() as f32).abs() < 1e-4);
+
+        let input = prepare_det_input(&resized, 600);
+        assert_eq!(input.image.width() % 32, 0);
+        assert_eq!(input.image.height() % 32, 0);
+        assert_eq!(input.image.dimensions(), (608, 320));
+        assert_eq!(input.content_size, (600, 300));
+        assert_eq!(input.pad_offset, (4, 10));
     }
 }

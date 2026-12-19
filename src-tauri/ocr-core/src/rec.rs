@@ -42,7 +42,7 @@ impl Default for RecognizerConfig {
             batch_size: 8,
             quantize_width_buckets: true,
             min_bucket_width: 192,
-            max_bucket_width: 1280,
+            max_bucket_width: 4096,
         }
     }
 }

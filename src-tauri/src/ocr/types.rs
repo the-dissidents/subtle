@@ -114,6 +114,18 @@ pub fn resolve_time_range(
     Ok((t_start, t_end_opt))
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OcrDetectedBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub text: String,
+    pub confidence: f32,
+}
+
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", tag = "event", content = "data")]
 #[ts(export)]
@@ -126,6 +138,8 @@ pub enum OcrEvent {
         recognized_count: usize,
         speed_up: f64,
     },
+    #[serde(rename_all = "camelCase")]
+    DetectedBoxes { time: f64, boxes: Vec<OcrDetectedBox> },
     #[serde(rename_all = "camelCase")]
     AnchorsDetected { anchors: Vec<OcrAnchor> },
     #[serde(rename_all = "camelCase")]

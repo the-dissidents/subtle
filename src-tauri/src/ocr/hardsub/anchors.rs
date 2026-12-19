@@ -332,6 +332,13 @@ pub fn probe_subtitle_anchors(
     let mut all_boxes: Vec<ProbedBox> = Vec::new();
     let mut actual_frames = 0usize;
     let mut last_grab_time = f64::NEG_INFINITY;
+    let mut last_decoded_time = f64::NEG_INFINITY;
+
+    // Sequential probes within the same GOP share a decode pass when the next target is close,
+    // while far-apart probes seek again to avoid decoding the whole movie.
+    const MAX_FORWARD_JUMP_SEC: f64 = 4.0;
+    // Safety bound for a single probe when timestamps are malformed or the target is unreachable.
+    const MAX_PROBE_PACKETS: usize = 1800;
 
     for p_idx in 0..num_probes {
         if cancel_flag.load(Ordering::Relaxed) {
@@ -344,34 +351,42 @@ pub fn probe_subtitle_anchors(
         };
         let target_t = t_start + (t_end - t_start) * ratio;
 
-        if duration > 0.5 {
+        let can_continue = last_decoded_time.is_finite()
+            && target_t >= last_decoded_time - 0.05
+            && target_t - last_decoded_time <= MAX_FORWARD_JUMP_SEC;
+        if duration > 0.5 && !can_continue {
             let _ = demuxer.seek_stream(units::Seconds(target_t), &stream_info);
             decoder.flush();
+            last_decoded_time = f64::NEG_INFINITY;
         }
 
-        // Decode forward from the preceding keyframe towards `target_t` (bounded) so that long-GOP
-        // videos still yield distinct sample times instead of repeating the same keyframe.
+        // Decode forward from the preceding keyframe (or the previous probe) towards `target_t`.
         let mut grabbed: Option<crate::media::frame::Video> = None;
         let mut pkts_tried = 0usize;
-        while let Some((s_idx, pkt)) = demuxer.next_packet() {
-            if s_idx != target_idx {
-                continue;
-            }
-            pkts_tried += 1;
-            let _ = decoder.feed(&pkt);
+        let mut reached = false;
+        while !reached {
             while let Ok(Some(vf)) = decoder.try_receive() {
-                let reached = vf.meta.time.0 + 0.05 >= target_t;
+                last_decoded_time = vf.meta.time.0;
+                reached = vf.meta.time.0 + 0.05 >= target_t;
                 grabbed = Some(vf);
                 if reached {
                     break;
                 }
             }
-            let reached = grabbed
-                .as_ref()
-                .is_some_and(|f| f.meta.time.0 + 0.05 >= target_t);
-            if reached || pkts_tried >= 24 {
+            if reached {
                 break;
             }
+            let Some((s_idx, pkt)) = demuxer.next_packet() else {
+                break;
+            };
+            if s_idx != target_idx {
+                continue;
+            }
+            pkts_tried += 1;
+            if pkts_tried > MAX_PROBE_PACKETS {
+                break;
+            }
+            let _ = decoder.feed(&pkt);
         }
 
         let current_t = grabbed.as_ref().map_or(target_t, |f| f.meta.time.0);

@@ -226,7 +226,7 @@ pub fn run_hardsub_ocr(
                 end_time,
                 &mut ocr_session,
                 cancel_flag,
-                None,
+                Some(channel),
             )?
         } else {
             preset_anchors.to_vec()

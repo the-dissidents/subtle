@@ -29,6 +29,10 @@ struct PendingFiles {
 #[allow(clippy::too_many_lines)]
 fn main() {
     ffmpeg::init().unwrap();
+    #[cfg(all(debug_assertions, not(all(target_os = "macos", target_arch = "x86_64"))))]
+    if ocr::run_debug_cli() {
+        return;
+    }
     redirect_log::init_ffmpeg_logging();
 
     panic::set_hook(Box::new(|info| {

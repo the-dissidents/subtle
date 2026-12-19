@@ -264,7 +264,6 @@ impl OcrSession {
         };
 
         let mut blocks = Vec::new();
-        let mut lines = Vec::new();
         let mut weighted_conf_sum = 0.0f32;
         let mut total_weight = 0.0f32;
         for (line_box, rec) in boxes.into_iter().zip(recognized) {
@@ -278,10 +277,8 @@ impl OcrSession {
             blocks.push(OcrTextBlock {
                 text,
                 confidence: rec.score.clamp(0.01, 0.999),
+                bbox: line_box,
             });
-            if line_box.width > 0.0 && line_box.height > 0.0 {
-                lines.push(line_box);
-            }
         }
 
         if blocks.is_empty() {
@@ -302,7 +299,7 @@ impl OcrSession {
         Ok(OcrFrameOutput {
             text,
             confidence,
-            lines,
+            blocks,
         })
     }
 

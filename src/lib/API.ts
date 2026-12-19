@@ -16,8 +16,11 @@ import type { OcrLanguageInfo } from './bindings/OcrLanguageInfo';
 import type { OcrSourceConfig } from './bindings/OcrSourceConfig';
 import type { OcrTaskConfig } from './bindings/OcrTaskConfig';
 import type { OcrEvent } from './bindings/OcrEvent';
+import type { OcrDetectedBox } from './bindings/OcrDetectedBox';
 
-export type { OcrRoi, OcrAnchor, OcrLanguageInfo, OcrSourceConfig, OcrTaskConfig, OcrEvent };
+export type {
+    OcrRoi, OcrAnchor, OcrLanguageInfo, OcrSourceConfig, OcrTaskConfig, OcrEvent, OcrDetectedBox
+};
 
 export type OcrPreviewFrame = {
     width: number,
