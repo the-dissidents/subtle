@@ -193,6 +193,30 @@ fn onset_delay_compensation_eliminates_sampling_and_fade_lag_without_leaking_to_
         (1.040..=1.105).contains(&comp_slow),
         "expected slow-fade onset compensation near true 1.080s start, got {comp_slow:.4}"
     );
+
+    // 4. Steep fade followed by a long slow tail: long-range linear extrapolation used to pull
+    //    the onset hundreds of ms before the last absent frame. Local edge interpolation must
+    //    stay between the last absent frame (1.08s) and the first visible fade frame (1.12s).
+    let steep_alphas = [0.0f32, 0.0, 0.0, 0.70, 0.80, 0.90, 1.0, 1.0];
+    let mut steep_slots: Vec<RoiSlot> = steep_alphas
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| make_moving_bg_fade_slot(1.000 + (i as f64) * 0.040, i + 1, a))
+        .collect();
+    let steep_len = steep_slots.len();
+    let (_, comp_steep) = locate_onset_time(
+        &mut steep_slots,
+        steep_len,
+        &idle_anchor,
+        0.960,
+        bbox,
+        0.040,
+        0.0,
+    );
+    assert!(
+        (1.079..=1.121).contains(&comp_steep),
+        "steep fade onset must not extrapolate before the last absent frame, got {comp_steep:.4}"
+    );
 }
 
 fn make_new_subtitle_slot(time: f64) -> RoiSlot {

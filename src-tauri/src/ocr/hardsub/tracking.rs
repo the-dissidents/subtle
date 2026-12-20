@@ -108,7 +108,7 @@ pub(super) fn find_onset_slot(
     if peak_prog <= 0.05 {
         return count - 1;
     }
-    let onset_cut = (0.18 * peak_prog).clamp(0.14, 0.35);
+    let onset_cut = (ONSET_CUT_RATIO * peak_prog).clamp(ONSET_CUT_MIN, ONSET_CUT_MAX);
     let mut lo = 0usize;
     let mut hi = count - 1;
     while lo < hi {
@@ -125,6 +125,12 @@ pub(super) fn find_onset_slot(
     lo
 }
 
+/// Low progress threshold for locating the first faint frame of a fade-in.
+const ONSET_CUT_RATIO: f32 = 0.08;
+const ONSET_CUT_MIN: f32 = 0.05;
+const ONSET_CUT_MAX: f32 = 0.14;
+/// Progress below this on the first detected slot is treated as a fading edge rather than a cut.
+const ONSET_FADE_EDGE_MAX_PROGRESS: f32 = 0.76;
 /// Minimum high-pass template correlation for an observation to count as the same line.
 pub(super) const TEMPLATE_MATCH_CORRELATION: f32 = 0.50;
 /// Relative opacity below which a line is invisible.
@@ -238,44 +244,29 @@ pub(super) fn locate_onset_time(
     };
     let gap = (raw_t1 - t0).max(0.0);
 
-    // Measure continuous local opacity `r1` at `split_idx` and detect rising fade-in ramps over
-    // multiple ring slots (including slow fades whose per-frame delta is small).
+    // Progress at the crossing slot and a local one-slot zero-crossing estimate for fading edges.
+    // Long-range ramp extrapolation can place an onset hundreds of ms before the fade even begins,
+    // especially when the ramp is short/fast or the late progress saturates; the previous ring slot
+    // bounds the correction to the actually observed transition interval.
     let curr_sig = slots[count - 1].ensure_signature().clone();
     let norm_r1 = {
         let sig1 = slots[split_idx].ensure_signature();
         estimate_onset_progress(idle_anchor, &curr_sig, bbox, sig1).unwrap_or(1.0)
     };
     let r1 = f64::from(norm_r1);
-    let fade_extra = if norm_r1 < 0.76 {
-        let mut ramp_end_time = raw_t1;
-        let mut ramp_end_prog = norm_r1;
-        for slot in &mut slots[split_idx + 1..count] {
-            let slot_time = slot.time;
-            let progress = {
-                let sig = slot.ensure_signature();
-                estimate_onset_progress(idle_anchor, &curr_sig, bbox, sig).unwrap_or(0.0)
-            };
-            if progress > ramp_end_prog + 0.02 {
-                ramp_end_time = slot_time;
-                ramp_end_prog = progress;
-                if progress >= 0.92 {
-                    break;
-                }
-            }
-        }
-        if ramp_end_time > raw_t1 {
-            let dt = ramp_end_time - raw_t1;
-            let dp = f64::from(ramp_end_prog - norm_r1);
-            if dt > 0.004 && dp >= 0.05 {
-                let slope = dp / dt;
-                if slope > 0.05 {
-                    f64::from(norm_r1) / slope
-                } else {
-                    0.0
-                }
-            } else {
-                0.0
-            }
+    let fade_shift = if norm_r1 < ONSET_FADE_EDGE_MAX_PROGRESS && split_idx > 0 {
+        let prev_time = slots[split_idx - 1].time;
+        let prev_progress = estimate_onset_progress(
+            idle_anchor,
+            &curr_sig,
+            bbox,
+            slots[split_idx - 1].ensure_signature(),
+        )
+        .unwrap_or(0.0);
+        let dt = (raw_t1 - prev_time).max(0.0);
+        if norm_r1 > prev_progress + 0.005 && dt > 0.0 {
+            let shift = f64::from(norm_r1) * dt / f64::from(norm_r1 - prev_progress);
+            shift.clamp(0.0, dt)
         } else {
             0.0
         }
@@ -283,14 +274,11 @@ pub(super) fn locate_onset_time(
         0.0
     };
 
-    let compensated = if fade_extra > 0.004 {
-        // Multi-frame fade-in: back-extrapolate past sub-threshold faint first frame(s)
-        let max_shift = (split_idx as f64 + 2.0) * eff_fd + (gap - eff_fd).max(0.0);
-        let shift = (fade_extra + 0.35 * eff_fd).min(max_shift);
-        (raw_t1 - shift).max(min_allowed_time)
+    let compensated = if fade_shift > 0.004 {
+        (raw_t1 - fade_shift).max(min_allowed_time)
     } else {
-        // Hard-cut onset: compensate half-frame burn-in quantization + any skipped-frame ring gap,
-        // clamped strictly after `t0` so the subtitle never leaks onto the preceding empty frame!
+        // Hard-cut onset: compensate half-frame burn-in quantization + skipped-frame ring gap,
+        // clamped strictly after `t0` so the subtitle never leaks onto the preceding empty frame.
         let skipped_gap = (gap - eff_fd).max(0.0);
         let shift = 0.5 * eff_fd.min(gap.max(eff_fd)) + (0.35 + 0.30 * r1) * skipped_gap;
         let floor_t = if has_valid_t0 {
@@ -300,7 +288,6 @@ pub(super) fn locate_onset_time(
         };
         (raw_t1 - shift).max(floor_t)
     };
-
     (split_idx, compensated.min(raw_t1).max(0.0))
 }
 
