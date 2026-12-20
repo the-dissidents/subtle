@@ -317,7 +317,13 @@ fn handle_idle(
     let idle_clone = tr.idle_anchor_sig.clone();
     let min_start = tr.prev_seg_end.max(ctx.window.t_start);
     let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
-    let active_bbox = recognized.as_ref().map_or(line_bbox, |r| r.bbox);
+    let Some(recognized) = recognized else {
+        // Background motion/texture can trigger the cheap glyph trim before a readable subtitle
+        // exists. Keep the idle anchor and ring intact so a real fading cue can still be located
+        // from the full ring history when OCR succeeds on a later coarse tick.
+        return Ok(());
+    };
+    let active_bbox = recognized.bbox;
     let (_, onset_time) = locate_onset_time(
         &mut tr.ring,
         tr.ring_len,
@@ -333,7 +339,7 @@ fn handle_idle(
         segments,
         curr_sig,
         line_bbox,
-        recognized,
+        Some(recognized),
         onset_time,
         ctx,
     );
