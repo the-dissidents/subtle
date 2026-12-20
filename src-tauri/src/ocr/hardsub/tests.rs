@@ -393,22 +393,3 @@ fn resolves_and_validates_time_range() {
     assert!(w.is_past_end(30.5));
     assert!(!w.is_past_end(29.9));
 }
-
-#[test]
-fn combines_wrapped_line_tracks_with_offset_fade_timings() {
-    let top = vec![SrtCue {
-        start: 10.0,
-        end: 20.0,
-        text: "top line".to_string(),
-    }];
-    let bottom = vec![SrtCue {
-        start: 8.7,
-        end: 19.9,
-        text: "bottom line".to_string(),
-    }];
-    let combined = combine_anchor_tracks(vec![top, bottom]);
-    assert_eq!(combined.len(), 1);
-    assert_eq!(combined[0].text, "top line\nbottom line");
-    assert!((combined[0].start - 8.7).abs() < 1e-9);
-    assert!((combined[0].end - 20.0).abs() < 1e-9);
-}

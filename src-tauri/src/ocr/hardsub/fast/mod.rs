@@ -11,17 +11,14 @@ use tauri::ipc::Channel;
 
 use crate::media::{accel, demux, units};
 use crate::ocr::{
-    OcrAnchor, OcrEvent, OcrRoi,
+    OcrAnchor, OcrCue, OcrEvent, OcrRoi,
     engine::OcrSession,
-    postprocess::{self, SrtCue, RawCue},
     preprocess::{
         GrayBuffer, RoiExtractor, RoiSignature, compute_pixel_roi, detect_subtitle_line,
     },
 };
 
-use super::{
-    MIN_RING_SLOT_INTERVAL_SEC, RING_CAP, RoiSlot, ScanWindow, combine_anchor_tracks,
-};
+use super::{MIN_RING_SLOT_INTERVAL_SEC, RING_CAP, RoiSlot, ScanWindow};
 mod roi_ocr;
 mod state;
 use roi_ocr::CachedOcrOutput;
@@ -48,7 +45,7 @@ pub(super) fn run_anchor_fast_pipeline(
     ocr_session: &mut OcrSession,
     cancel_flag: &Arc<AtomicBool>,
     channel: &Channel<OcrEvent>,
-) -> Result<Option<(String, usize)>, String> {
+) -> Result<Option<Vec<OcrCue>>, String> {
     let mut demuxer = demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
     let (stream_info, mut video_dec, hw_accel, nominal_frame_dur) =
         open_capped_video_decoder(&demuxer, video_stream_index)?;
@@ -301,33 +298,24 @@ pub(super) fn run_anchor_fast_pipeline(
     }
 
     let total_segments = segments.len();
-    let mut per_anchor_raw: Vec<Vec<RawCue>> = vec![Vec::new(); anchors.len()];
+    let mut cues: Vec<OcrCue> = Vec::new();
     for seg in segments {
         if let Some(recognized) = seg.text {
-            per_anchor_raw[seg.anchor_idx].push(RawCue {
+            cues.push(OcrCue {
                 start: seg.start,
                 end: seg.end,
+                track: seg.anchor_idx,
                 text: recognized.text,
                 confidence: recognized.confidence,
             });
         }
     }
-    let per_anchor_final: Vec<Vec<SrtCue>> = per_anchor_raw
-        .into_iter()
-        .map(|cues| postprocess::merge_and_filter_cues(cues, confidence_threshold))
-        .collect();
-
-    let per_anchor_counts: Vec<usize> = per_anchor_final.iter().map(Vec::len).collect();
-    let final_cues = combine_anchor_tracks(per_anchor_final);
-    let count = final_cues.len();
     info!(
-        "hardsub: fast pipeline summary segments={} valid_slices={} per_anchor_cues={:?} final_cues={} elapsed={:.2}s",
+        "hardsub: fast pipeline summary segments={} valid_slices={} cues={} elapsed={:.2}s",
         total_segments,
         recognized_valid_slices,
-        per_anchor_counts,
-        count,
+        cues.len(),
         pipeline_start.elapsed().as_secs_f64()
     );
-    let srt = postprocess::format_srt(&final_cues);
-    Ok(Some((srt, count)))
+    Ok(Some(cues))
 }

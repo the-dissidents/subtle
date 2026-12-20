@@ -23,7 +23,7 @@ import {
   clampOcrRoi,
   DEFAULT_OCR_ROI,
   getBitmapSubtitleStreams,
-  parseOcrSrtToSubtitles,
+  ocrCuesToSubtitles,
 } from '$lib/core/OcrUtils';
 
 export type OcrDialogMode = 'hardSub' | 'vobSub';
@@ -466,6 +466,7 @@ async function startOcr() {
     return;
   }
   const [taskStart, taskEnd] = rangeArgs();
+  const confidenceThreshold = Math.min(0.99, Math.max(0, confidencePercent / 100));
 
   persistSettings();
   errorMessage = '';
@@ -490,7 +491,7 @@ async function startOcr() {
         path: videoPath,
         language,
         similarityThreshold: Math.min(0.98, Math.max(0.75, similarityPercent / 100)),
-        confidenceThreshold: Math.min(0.99, Math.max(0, confidencePercent / 100)),
+        confidenceThreshold,
         startTime: taskStart,
         endTime: taskEnd,
         source:
@@ -534,11 +535,9 @@ async function startOcr() {
             isAutoProbingAnchors = false;
             activeTaskId = null;
             stopLivePreview();
-            if (ev.data.cueCount > 0) {
-              recognizedCount = ev.data.cueCount;
-            }
-            const parsed = parseOcrSrtToSubtitles(ev.data.srt);
+            const parsed = ocrCuesToSubtitles(ev.data.cues, confidenceThreshold);
             if (parsed && parsed.entries.length > 0) {
+              recognizedCount = parsed.entries.length;
               completedSubs = parsed;
               noticeMessage = $_('ocrdialog.cancelled-retained', {
                 values: { n: parsed.entries.length },
@@ -566,18 +565,19 @@ async function startOcr() {
             break;
           case 'completed': {
             progressRatio = 1;
-            recognizedCount = ev.data.cueCount;
             isRunning = false;
             isCancelling = false;
             isAutoProbingAnchors = false;
             activeTaskId = null;
             stopLivePreview();
 
-            const parsed = parseOcrSrtToSubtitles(ev.data.srt);
+            const parsed = ocrCuesToSubtitles(ev.data.cues, confidenceThreshold);
             if (!parsed || parsed.entries.length === 0) {
+              recognizedCount = 0;
               errorMessage = $_('ocrdialog.empty-result');
               return;
             }
+            recognizedCount = parsed.entries.length;
             completedSubs = parsed;
             inner.close('done');
             break;

@@ -13,9 +13,8 @@ use tauri::ipc::Channel;
 use crate::media::{demux, units};
 
 use super::{
-    OcrEvent,
+    OcrCue, OcrEvent,
     engine::OcrSession,
-    postprocess::{self, RawCue},
     preprocess::{GrayBuffer, RawBitmapRect, prepare_bitmap_rects},
     resolve_time_range,
 };
@@ -33,8 +32,8 @@ fn is_bitmap_subtitle_codec(id: codec::Id) -> bool {
 
 /// Extracts bitmap frames + exact timestamps directly from an embedded VobSub / bitmap
 /// subtitle stream without decoding any video or audio packets, preprocesses each bitmap
-/// (palette outline/fill separation, auto-crop, 2x upscale, white padding), runs self-contained
-/// ONNX OCR, and unifies consecutive identical/fade SPU packets into clean SRT entries.
+/// (palette outline/fill separation, auto-crop, 2x upscale, white padding) and runs self-contained
+/// ONNX OCR, returning raw timed cues with text and confidence for the frontend to post-process.
 #[allow(clippy::too_many_arguments)]
 pub fn run_vobsub_ocr(
     path: &Path,
@@ -46,7 +45,7 @@ pub fn run_vobsub_ocr(
     end_time: Option<f64>,
     cancel_flag: &Arc<AtomicBool>,
     channel: &Channel<OcrEvent>,
-) -> Result<Option<(String, usize)>, String> {
+) -> Result<Option<Vec<OcrCue>>, String> {
     let mut demuxer = demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
 
     let (stream_info, stream) = demuxer
@@ -102,7 +101,7 @@ pub fn run_vobsub_ocr(
     })?;
 
     let mut prepared_buf = GrayBuffer::with_capacity(512 * 160);
-    let mut raw_cues: Vec<RawCue> = Vec::new();
+    let mut cues: Vec<OcrCue> = Vec::new();
     let mut open_ended_cue_idx: Option<usize> = None;
     let task_start = Instant::now();
     let mut last_report = Instant::now();
@@ -119,7 +118,7 @@ pub fn run_vobsub_ocr(
             } else {
                 0.0
             };
-            let current_t = raw_cues.last().map_or(t_start, |c| c.end);
+            let current_t = cues.last().map_or(t_start, |c| c.end);
             let processed = (current_t - t_start).max(0.0);
             let prog = if effective_end > t_start && current_t > t_start {
                 (processed / effective_span).clamp(0.0, 0.99)
@@ -135,7 +134,7 @@ pub fn run_vobsub_ocr(
             let _ = channel.send(OcrEvent::Progress {
                 progress: prog,
                 current_time: current_t,
-                recognized_count: raw_cues.len(),
+                recognized_count: cues.len(),
                 speed_up,
             });
             last_report = Instant::now();
@@ -193,7 +192,7 @@ pub fn run_vobsub_ocr(
         };
 
         if let Some(prev_idx) = open_ended_cue_idx.take()
-            && let Some(prev_cue) = raw_cues.get_mut(prev_idx)
+            && let Some(prev_cue) = cues.get_mut(prev_idx)
         {
             if start_sec > prev_cue.start {
                 prev_cue.end = start_sec.min(prev_cue.start + 8.0);
@@ -280,10 +279,7 @@ pub fn run_vobsub_ocr(
         }
 
         let ocr_out = ocr_session.recognize_gray(&prepared_buf, cancel_flag)?;
-        let meaningful = !ocr_out.text.trim().is_empty()
-            && ocr_out.confidence.is_finite()
-            && ocr_out.confidence >= confidence_threshold;
-        if !meaningful {
+        if ocr_out.text.trim().is_empty() {
             continue;
         }
 
@@ -300,10 +296,11 @@ pub fn run_vobsub_ocr(
         }
         let start_sec = clamped_start;
 
-        let idx = raw_cues.len();
-        raw_cues.push(RawCue {
+        let idx = cues.len();
+        cues.push(OcrCue {
             start: start_sec,
             end: end_sec,
+            track: 0,
             text: ocr_out.text,
             confidence: ocr_out.confidence,
         });
@@ -322,14 +319,14 @@ pub fn run_vobsub_ocr(
         let _ = channel.send(OcrEvent::Progress {
             progress: prog,
             current_time: start_sec,
-            recognized_count: raw_cues.len(),
+            recognized_count: cues.len(),
             speed_up: processed / wall,
         });
         last_report = Instant::now();
     }
 
     if let Some(last_idx) = open_ended_cue_idx
-        && let Some(cue) = raw_cues.get_mut(last_idx)
+        && let Some(cue) = cues.get_mut(last_idx)
     {
         let fallback_end = cue.start + 3.5;
         let max_bound = t_end_opt.unwrap_or(total_duration);
@@ -340,18 +337,14 @@ pub fn run_vobsub_ocr(
         };
     }
 
-    raw_cues.retain(|c| c.end > t_start + 0.03);
+    cues.retain(|c| c.end > t_start + 0.03);
 
-    let raw_cue_count = raw_cues.len();
-    let (srt, count) =
-        postprocess::finalize_cues_to_srt(raw_cues, confidence_threshold);
     info!(
-        "vobsub: finished raw_cues={} final_cues={} elapsed={:.2}s",
-        raw_cue_count,
-        count,
+        "vobsub: finished cues={} elapsed={:.2}s",
+        cues.len(),
         task_start.elapsed().as_secs_f64()
     );
-    Ok(Some((srt, count)))
+    Ok(Some(cues))
 }
 
 #[cfg(test)]

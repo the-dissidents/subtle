@@ -11,7 +11,7 @@ use std::time::Instant;
 use log::{LevelFilter, Log, Metadata, Record};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-use crate::ocr::{OcrAnchor, OcrEvent, OcrRoi, hardsub};
+use crate::ocr::{OcrAnchor, OcrCue, OcrEvent, OcrRoi, hardsub};
 
 struct CliLogger;
 
@@ -251,13 +251,193 @@ fn print_event_json(json: &str, show_boxes: bool, show_progress: bool) {
         }
         "completed" | "cancelled" => {
             let cues = data
-                .get("cueCount")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
+                .get("cues")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len);
             eprintln!("{event} cues={cues}");
         }
         _ => eprintln!("{event} {data}"),
     }
+}
+
+#[derive(Clone, Debug)]
+struct CliFinalCue {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+fn normalized_ocr_key(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Test-only simulation of frontend OCR post-processing: filter, merge adjacent equivalent cues,
+/// and resolve per-track overlaps.
+fn merge_and_filter_track(cues: &[OcrCue], min_confidence: f32) -> Vec<CliFinalCue> {
+    let mut sorted: Vec<&OcrCue> = cues.iter().collect();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut out: Vec<CliFinalCue> = Vec::new();
+    for raw in sorted {
+        let text = raw.text.trim().to_string();
+        if text.is_empty()
+            || !raw.start.is_finite()
+            || !raw.end.is_finite()
+            || !raw.confidence.is_finite()
+            || raw.confidence < min_confidence
+        {
+            continue;
+        }
+        let mut start = raw.start.max(0.0);
+        let end = raw.end.max(start);
+        if end <= start {
+            continue;
+        }
+        if let Some(prev) = out.last_mut()
+            && start <= prev.end + 0.5
+            && normalized_ocr_key(&prev.text) == normalized_ocr_key(&text)
+        {
+            prev.end = prev.end.max(end);
+            if text.chars().count() > prev.text.chars().count() {
+                prev.text = text;
+            }
+            continue;
+        }
+        if let Some(prev) = out.last()
+            && start < prev.end
+        {
+            start = prev.end;
+        }
+        if end > start {
+            out.push(CliFinalCue { start, end, text });
+        }
+    }
+    out
+}
+
+fn combine_tracks(cues: &[OcrCue], min_confidence: f32) -> Vec<CliFinalCue> {
+    let max_track = cues.iter().map(|c| c.track).max().unwrap_or(0);
+    let mut tracks: Vec<Vec<CliFinalCue>> = (0..=max_track)
+        .map(|track| {
+            let track_cues: Vec<OcrCue> = cues
+                .iter()
+                .filter(|cue| cue.track == track)
+                .cloned()
+                .collect();
+            merge_and_filter_track(&track_cues, min_confidence)
+        })
+        .collect();
+    if tracks.is_empty() {
+        return Vec::new();
+    }
+    if tracks.len() == 1 {
+        return tracks.pop().unwrap();
+    }
+    let top_track = std::mem::take(&mut tracks[0]);
+    let bot_track = std::mem::take(&mut tracks[1]);
+    let mut used_bot = vec![false; bot_track.len()];
+    let mut combined: Vec<CliFinalCue> = Vec::with_capacity(top_track.len() + bot_track.len());
+    for top in top_track {
+        let top_dur = (top.end - top.start).max(0.04);
+        let mut matched_bi: Option<usize> = None;
+        for (bi, bot) in bot_track.iter().enumerate() {
+            if used_bot[bi] {
+                continue;
+            }
+            let overlap = (top.end.min(bot.end) - top.start.max(bot.start)).max(0.0);
+            let bot_dur = (bot.end - bot.start).max(0.04);
+            let min_dur = top_dur.min(bot_dur);
+            let max_dur = top_dur.max(bot_dur);
+            let tolerance = 0.65_f64.max(max_dur * 0.30);
+            if overlap >= min_dur * 0.55
+                && (top.start - bot.start).abs() <= tolerance
+                && (top.end - bot.end).abs() <= tolerance
+            {
+                matched_bi = Some(bi);
+                break;
+            }
+        }
+        if let Some(bi) = matched_bi {
+            used_bot[bi] = true;
+            let bot = &bot_track[bi];
+            let text = if top.text == bot.text {
+                top.text
+            } else {
+                format!("{}\n{}", top.text, bot.text)
+            };
+            combined.push(CliFinalCue {
+                start: top.start.min(bot.start),
+                end: top.end.max(bot.end),
+                text,
+            });
+        } else {
+            combined.push(top);
+        }
+    }
+    for (bi, bot) in bot_track.into_iter().enumerate() {
+        if !used_bot[bi] {
+            combined.push(bot);
+        }
+    }
+    combined.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut clean: Vec<CliFinalCue> = Vec::with_capacity(combined.len());
+    for item in combined {
+        let mut start = item.start;
+        if let Some(prev) = clean.last_mut()
+            && start < prev.end
+        {
+            let mid = 0.5 * (prev.end + start);
+            if mid > prev.start + 0.04 && item.end > mid + 0.04 {
+                prev.end = mid;
+                start = mid;
+            } else {
+                start = prev.end;
+            }
+        }
+        if item.end > start + 0.03 {
+            clean.push(CliFinalCue {
+                start,
+                end: item.end,
+                text: item.text,
+            });
+        }
+    }
+    clean
+}
+
+fn format_srt_timestamp(seconds: f64) -> String {
+    let total_ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    let ms = total_ms % 1000;
+    let total_sec = total_ms / 1000;
+    let s = total_sec % 60;
+    let total_min = total_sec / 60;
+    let m = total_min % 60;
+    let h = total_min / 60;
+    format!("{h:02}:{m:02}:{s:02},{ms:03}")
+}
+
+fn format_srt(cues: &[CliFinalCue]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(cues.len() * 64);
+    for (idx, cue) in cues.iter().enumerate() {
+        if idx > 0 {
+            out.push_str("\n\n");
+        }
+        let _ = write!(
+            out,
+            "{}\n{} --> {}\n{}",
+            idx + 1,
+            format_srt_timestamp(cue.start),
+            format_srt_timestamp(cue.end),
+            cue.text
+        );
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
 }
 
 fn run(opts: Options) -> Result<(), String> {
@@ -321,8 +501,10 @@ fn run(opts: Options) -> Result<(), String> {
 
     let elapsed = started.elapsed().as_secs_f64();
     match result {
-        Some((srt, cues)) => {
-            eprintln!("done cues={cues} elapsed={elapsed:.2}s");
+        Some(cues) => {
+            let final_cues = combine_tracks(&cues, opts.confidence_threshold);
+            let srt = format_srt(&final_cues);
+            eprintln!("done cues={} elapsed={elapsed:.2}s", final_cues.len());
             if let Some(path) = &opts.srt_out {
                 std::fs::write(path, &srt)
                     .map_err(|e| format!("failed to write {}: {e}", path.display()))?;

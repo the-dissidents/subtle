@@ -22,8 +22,6 @@ pub mod engine;
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub mod hardsub;
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-pub mod postprocess;
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub mod preprocess;
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub mod vobsub;
@@ -51,7 +49,7 @@ const OCR_UNAVAILABLE_MESSAGE: &str = "OCR is not available on Intel Macs";
 #[cfg(all(debug_assertions, not(all(target_os = "macos", target_arch = "x86_64"))))]
 pub use cli::try_run as run_debug_cli;
 pub use registry::OcrTaskRegistry;
-pub use types::{OcrAnchor, OcrDetectedBox, OcrEvent, OcrLanguageInfo, OcrTaskConfig};
+pub use types::{OcrAnchor, OcrCue, OcrDetectedBox, OcrEvent, OcrLanguageInfo, OcrTaskConfig};
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub use types::{OcrRoi, OcrSourceConfig, resolve_time_range};
 
@@ -220,38 +218,30 @@ pub fn ocr_start_task(
             };
 
             match outcome {
-                Ok(Some((srt, cue_count))) if cancel_flag.load(Ordering::Relaxed) => {
+                Ok(Some(cues)) if cancel_flag.load(Ordering::Relaxed) => {
                     info!(
-                        "ocr: task={} cancelled, retaining cues={} srt_bytes={}",
+                        "ocr: task={} cancelled, retaining cues={}",
                         _guard.task_id,
-                        cue_count,
-                        srt.len()
+                        cues.len()
                     );
-                    let _ = channel.send(OcrEvent::Cancelled { srt, cue_count });
+                    let _ = channel.send(OcrEvent::Cancelled { cues });
                 }
-                Ok(Some((srt, cue_count))) => {
+                Ok(Some(cues)) => {
                     info!(
-                        "ocr: task={} completed cues={} srt_bytes={}",
+                        "ocr: task={} completed cues={}",
                         _guard.task_id,
-                        cue_count,
-                        srt.len()
+                        cues.len()
                     );
-                    let _ = channel.send(OcrEvent::Completed { srt, cue_count });
+                    let _ = channel.send(OcrEvent::Completed { cues });
                 }
                 Ok(None) => {
                     info!("ocr: task={} cancelled", _guard.task_id);
-                    let _ = channel.send(OcrEvent::Cancelled {
-                        srt: String::new(),
-                        cue_count: 0,
-                    });
+                    let _ = channel.send(OcrEvent::Cancelled { cues: Vec::new() });
                 }
                 Err(err) => {
                     if cancel_flag.load(Ordering::Relaxed) {
                         info!("ocr: task={} cancelled during error: {err}", _guard.task_id);
-                        let _ = channel.send(OcrEvent::Cancelled {
-                            srt: String::new(),
-                            cue_count: 0,
-                        });
+                        let _ = channel.send(OcrEvent::Cancelled { cues: Vec::new() });
                     } else {
                         warn!("ocr: task={} failed: {err}", _guard.task_id);
                         let _ = channel.send(OcrEvent::Error { message: err });

@@ -7,7 +7,6 @@ use tauri::ipc::Channel;
 use crate::ocr::{
     OcrEvent,
     engine::OcrSession,
-    postprocess::normalized_text_key,
     preprocess::{
         GLYPH_MATCH_RECALL, GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
         count_emerged_glyph_cells, compare_signatures, estimate_template_match,
@@ -127,6 +126,13 @@ impl TickContext<'_> {
         }
         Ok(result.recognized)
     }
+}
+
+fn normalized_text_key(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn display_score(text: &str) -> (usize, usize) {

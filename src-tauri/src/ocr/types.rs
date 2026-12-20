@@ -126,6 +126,18 @@ pub struct OcrDetectedBox {
     pub confidence: f32,
 }
 
+/// One raw tracked OCR subtitle cue returned by hard-sub or bitmap-subtitle pipelines.
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OcrCue {
+    pub start: f64,
+    pub end: f64,
+    pub track: usize,
+    pub text: String,
+    pub confidence: f32,
+}
+
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", tag = "event", content = "data")]
 #[ts(export)]
@@ -145,9 +157,9 @@ pub enum OcrEvent {
     #[serde(rename_all = "camelCase")]
     Notice { message: String },
     #[serde(rename_all = "camelCase")]
-    Completed { srt: String, cue_count: usize },
+    Completed { cues: Vec<OcrCue> },
     #[serde(rename_all = "camelCase")]
-    Cancelled { srt: String, cue_count: usize },
+    Cancelled { cues: Vec<OcrCue> },
     #[serde(rename_all = "camelCase")]
     Error { message: String },
 }

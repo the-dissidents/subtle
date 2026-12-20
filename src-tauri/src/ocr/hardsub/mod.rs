@@ -10,9 +10,8 @@ use tauri::ipc::Channel;
 
 use crate::media::demux;
 use crate::ocr::{
-    OcrAnchor, OcrEvent, OcrRoi,
+    OcrAnchor, OcrCue, OcrEvent, OcrRoi,
     engine::OcrSession,
-    postprocess::SrtCue,
     preprocess::{GrayBuffer, RoiSignature, compute_signature},
     resolve_time_range,
 };
@@ -82,93 +81,6 @@ impl RoiSlot {
 }
 
 
-/// Combines consolidated cues from 1 or 2 vertical `OcrAnchor` tracks (e.g. bilingual top + bottom lines).
-fn combine_anchor_tracks(mut per_anchor: Vec<Vec<SrtCue>>) -> Vec<SrtCue> {
-    if per_anchor.is_empty() {
-        return Vec::new();
-    }
-    if per_anchor.len() == 1 {
-        return per_anchor.pop().unwrap();
-    }
-
-    let top_track = std::mem::take(&mut per_anchor[0]);
-    let bot_track = std::mem::take(&mut per_anchor[1]);
-    let mut used_bot = vec![false; bot_track.len()];
-    let mut combined: Vec<SrtCue> = Vec::with_capacity(top_track.len() + bot_track.len());
-
-    for top in top_track {
-        let top_dur = (top.end - top.start).max(0.04);
-        let mut matched_bi: Option<usize> = None;
-        for (bi, bot) in bot_track.iter().enumerate() {
-            if used_bot[bi] {
-                continue;
-            }
-            let overlap = (top.end.min(bot.end) - top.start.max(bot.start)).max(0.0);
-            let bot_dur = (bot.end - bot.start).max(0.04);
-            let min_dur = top_dur.min(bot_dur);
-            let max_dur = top_dur.max(bot_dur);
-            let tolerance = 0.65_f64.max(max_dur * 0.30);
-            if overlap >= min_dur * 0.55
-                && (top.start - bot.start).abs() <= tolerance
-                && (top.end - bot.end).abs() <= tolerance
-            {
-                matched_bi = Some(bi);
-                break;
-            }
-        }
-
-        if let Some(bi) = matched_bi {
-            used_bot[bi] = true;
-            let bot = &bot_track[bi];
-            let text = if top.text == bot.text {
-                top.text
-            } else {
-                format!("{}\n{}", top.text, bot.text)
-            };
-            combined.push(SrtCue {
-                start: top.start.min(bot.start),
-                end: top.end.max(bot.end),
-                text,
-            });
-        } else {
-            combined.push(top);
-        }
-    }
-
-    for (bi, bot) in bot_track.into_iter().enumerate() {
-        if !used_bot[bi] {
-            combined.push(bot);
-        }
-    }
-
-    combined.sort_by(|a, b| a.start.total_cmp(&b.start));
-
-    // Resolve any minor timestamp overlaps after merging tracks
-    let mut clean: Vec<SrtCue> = Vec::with_capacity(combined.len());
-    for item in combined {
-        let mut start = item.start;
-        if let Some(prev) = clean.last_mut()
-            && start < prev.end
-        {
-            let mid = 0.5 * (prev.end + start);
-            if mid > prev.start + 0.04 && item.end > mid + 0.04 {
-                prev.end = mid;
-                start = mid;
-            } else {
-                start = prev.end;
-            }
-        }
-        if item.end > start + 0.03 {
-            clean.push(SrtCue {
-                start,
-                end: item.end,
-                text: item.text,
-            });
-        }
-    }
-    clean
-}
-
 /// Minimal hard-subtitle OCR entry point:
 /// - Optionally uses the existing keyframe anchor probe to find 1–2 subtitle bands.
 /// - If anchor probing is disabled or finds nothing, uses the selected ROI as one anchor.
@@ -190,7 +102,7 @@ pub fn run_hardsub_ocr(
     end_time: Option<f64>,
     cancel_flag: &Arc<AtomicBool>,
     channel: &Channel<OcrEvent>,
-) -> Result<Option<(String, usize)>, String> {
+) -> Result<Option<Vec<OcrCue>>, String> {
     let total_duration = demux::Demuxer::open(path)
         .map(|d| d.duration().0.max(0.0))
         .map_err(|e| format!("无法打开媒体文件：{e}"))?;
@@ -284,7 +196,7 @@ pub fn run_hardsub_ocr(
     )?;
     info!(
         "hardsub: pipeline finished cues={:?} elapsed={:.2}s",
-        result.as_ref().map(|(_, count)| *count),
+        result.as_ref().map(Vec::len),
         task_start.elapsed().as_secs_f64()
     );
     Ok(result)
