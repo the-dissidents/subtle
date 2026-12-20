@@ -25,7 +25,5 @@ pub struct OcrTextBlock {
 
 #[derive(Clone, Debug, Default)]
 pub struct OcrFrameOutput {
-    pub text: String,
-    pub confidence: f32,
     pub blocks: Vec<OcrTextBlock>,
 }

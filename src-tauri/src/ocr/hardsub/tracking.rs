@@ -132,7 +132,7 @@ const ONSET_CUT_MAX: f32 = 0.14;
 /// Progress below this on the first detected slot is treated as a fading edge rather than a cut.
 const ONSET_FADE_EDGE_MAX_PROGRESS: f32 = 0.76;
 /// Minimum high-pass template correlation for an observation to count as the same line.
-pub(super) const TEMPLATE_MATCH_CORRELATION: f32 = 0.50;
+pub(super) const TEMPLATE_MATCH_CORRELATION: f32 = 0.40;
 /// Relative opacity below which a line is invisible.
 pub(super) const TEMPLATE_MIN_OPACITY: f32 = 0.02;
 

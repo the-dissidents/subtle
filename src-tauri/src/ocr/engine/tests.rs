@@ -24,5 +24,5 @@ fn session_handles_blank_frame_when_cache_present() {
     let out = session
         .recognize_rgb(&blank, &cancel)
         .expect("recognize_rgb failed");
-    assert!(out.text.is_empty());
+    assert!(out.blocks.is_empty());
 }

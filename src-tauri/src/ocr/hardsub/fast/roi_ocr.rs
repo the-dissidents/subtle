@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 
 use crate::ocr::{
-    OcrDetectedBox, OcrEvent,
+    OcrRect, OcrEvent,
     engine::{OcrFrameOutput, OcrLineBox, OcrSession},
     preprocess::{GridBBox, RoiExtractor, RoiSignature, lines_to_grid_bbox},
 };
@@ -14,11 +14,12 @@ pub(super) struct RecognizedFrame {
     pub(super) text: String,
     pub(super) confidence: f32,
     pub(super) bbox: GridBBox,
+    pub(super) rects: Vec<OcrRect>,
 }
 
 pub(super) struct FrameOcrResult {
     pub(super) recognized: Option<RecognizedFrame>,
-    pub(super) detections: Vec<OcrDetectedBox>,
+    pub(super) detections: Vec<OcrRect>,
 }
 
 pub(super) struct CachedOcrOutput {
@@ -33,7 +34,7 @@ pub(super) fn report_frame_detections(
     channel: &Channel<OcrEvent>,
     last_report: &mut Option<Instant>,
     frame_time: f64,
-    boxes: Vec<OcrDetectedBox>,
+    boxes: Vec<OcrRect>,
 ) {
     let now = Instant::now();
     if last_report.is_some_and(|last| now.duration_since(last) < DETECTION_REPORT_INTERVAL) {
@@ -53,7 +54,7 @@ fn detected_boxes_from_output(
     ocr_size: (u32, u32),
     frame_size: (u32, u32),
     px_roi: (u32, u32, u32, u32),
-) -> Vec<OcrDetectedBox> {
+) -> Vec<OcrRect> {
     if frame_size.0 == 0 || frame_size.1 == 0 {
         return Vec::new();
     }
@@ -79,7 +80,7 @@ fn detected_boxes_from_output(
             let y = ((f64::from(ry) + f64::from(rel_y) * f64::from(rh)) / fh).clamp(0.0, 1.0);
             let width = (f64::from(rel_w) * f64::from(rw) / fw).clamp(0.0, 1.0 - x);
             let height = (f64::from(rel_h) * f64::from(rh) / fh).clamp(0.0, 1.0 - y);
-            Some(OcrDetectedBox {
+            Some(OcrRect {
                 x,
                 y,
                 width,
@@ -204,6 +205,9 @@ pub(super) fn recognize_frame_roi(
     let mut weighted_conf_sum = 0.0f32;
     let mut total_weight = 0.0f32;
     let mut lines = Vec::new();
+    let mut rects = Vec::new();
+    let frame_w_f = f64::from(frame_size.0.max(1));
+    let frame_h_f = f64::from(frame_size.1.max(1));
 
     for block in &filtered_out.blocks {
         let (frame_x, frame_y, frame_w, frame_h) =
@@ -225,6 +229,18 @@ pub(super) fn recognize_frame_roi(
             y: frame_y - ay as f32 + 16.0,
             width: frame_w.max(1.0),
             height: frame_h.max(1.0),
+        });
+        let x = (f64::from(frame_x) / frame_w_f).clamp(0.0, 1.0);
+        let y = (f64::from(frame_y) / frame_h_f).clamp(0.0, 1.0);
+        let width = (f64::from(frame_w) / frame_w_f).clamp(0.0, 1.0 - x);
+        let height = (f64::from(frame_h) / frame_h_f).clamp(0.0, 1.0 - y);
+        rects.push(OcrRect {
+            x,
+            y,
+            width,
+            height,
+            text: trimmed.to_string(),
+            confidence: block.confidence,
         });
     }
 
@@ -252,6 +268,7 @@ pub(super) fn recognize_frame_roi(
             text,
             confidence,
             bbox,
+            rects,
         }),
         detections,
     })

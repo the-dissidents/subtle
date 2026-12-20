@@ -1,8 +1,10 @@
 import { arch, platform } from "@tauri-apps/plugin-os";
 import type { OcrRoi } from "$lib/bindings/OcrRoi";
 import type { StreamDescription } from "$lib/bindings/StreamDescription";
-import { SubtitleEntry, Subtitles } from "$lib/core/Subtitles.svelte";
+import { SubtitleEntry, SubtitleStyle, Subtitles } from "$lib/core/Subtitles.svelte";
 import type { OcrCue } from "$lib/bindings/OcrCue";
+import type { OcrRect } from "$lib/bindings/OcrRect";
+import type { OcrAnchor } from "$lib/bindings/OcrAnchor";
 
 /** OCR is compiled out on Intel Macs (the universal x86_64 slice). */
 export function isOcrSupportedPlatform(
@@ -52,10 +54,15 @@ export function clampOcrRoi(roi: OcrRoi, minW = 0.05, minH = 0.04): OcrRoi {
     return { x, y, width, height };
 }
 
-type MergedOcrCue = {
+export function ocrRegionStyleName(track: number): string {
+    return `REGION_${track + 1}`;
+}
+
+type TrackedRect = OcrRect & { track: number };
+type CueDraft = {
     start: number;
     end: number;
-    text: string;
+    rects: TrackedRect[];
 };
 
 function normalizedOcrKey(text: string): string {
@@ -70,53 +77,82 @@ function codePointLength(text: string): number {
     return [...text].length;
 }
 
-function mergeAndFilterTrack(cues: readonly OcrCue[], minConfidence: number): MergedOcrCue[] {
-    const sorted = [...cues].sort((a, b) => a.start - b.start);
-    const out: MergedOcrCue[] = [];
-    for (const raw of sorted) {
-        const text = raw.text.trim();
-        if (
-            text.length === 0
-            || !Number.isFinite(raw.start)
-            || !Number.isFinite(raw.end)
-            || !Number.isFinite(raw.confidence)
-            || raw.confidence < minConfidence
-        ) continue;
+function isValidRect(rect: OcrRect, minConfidence: number): boolean {
+    const text = rect.text.trim();
+    return text.length > 0
+        && Number.isFinite(rect.x)
+        && Number.isFinite(rect.y)
+        && Number.isFinite(rect.width)
+        && Number.isFinite(rect.height)
+        && rect.width > 0
+        && rect.height > 0
+        && Number.isFinite(rect.confidence)
+        && rect.confidence >= minConfidence;
+}
 
-        let start = Math.max(0, raw.start);
+function rectsText(rects: readonly OcrRect[]): string {
+    const seen = new Set<string>();
+    const lines: string[] = [];
+    for (const rect of rects) {
+        const text = rect.text.trim();
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        lines.push(text);
+    }
+    return lines.join('\n');
+}
+
+function mergeAndFilterTrack(
+    cues: readonly OcrCue[],
+    track: number,
+    minConfidence: number,
+): CueDraft[] {
+    const drafts: CueDraft[] = [];
+    for (const raw of cues) {
+        if (raw.track !== track || !Number.isFinite(raw.start) || !Number.isFinite(raw.end)) continue;
+        const rects = raw.rects
+            .filter((rect) => isValidRect(rect, minConfidence))
+            .map((rect) => ({ ...rect, text: rect.text.trim(), track }));
+        if (rects.length === 0) continue;
+        const start = Math.max(0, raw.start);
         const end = Math.max(raw.end, start);
         if (end <= start) continue;
-
+        drafts.push({ start, end, rects });
+    }
+    drafts.sort((a, b) => a.start - b.start);
+    const out: CueDraft[] = [];
+    for (const draft of drafts) {
+        const text = rectsText(draft.rects);
         const prev = out.at(-1);
-        if (prev && start <= prev.end + 0.5 && normalizedOcrKey(prev.text) === normalizedOcrKey(text)) {
-            prev.end = Math.max(prev.end, end);
-            if (codePointLength(text) > codePointLength(prev.text)) prev.text = text;
+        if (prev && draft.start <= prev.end + 0.5
+            && normalizedOcrKey(rectsText(prev.rects)) === normalizedOcrKey(text)) {
+            prev.end = Math.max(prev.end, draft.end);
+            if (codePointLength(text) > codePointLength(rectsText(prev.rects))) prev.rects = draft.rects;
             continue;
         }
-        if (prev && start < prev.end) start = prev.end;
-        if (end > start) out.push({ start, end, text });
+        if (prev && draft.start < prev.end) draft.start = prev.end;
+        if (draft.end > draft.start) out.push({ ...draft, rects: [...draft.rects] });
     }
     return out;
 }
 
-function combineTracks(cues: readonly OcrCue[], minConfidence: number): MergedOcrCue[] {
+function combineTracks(cues: readonly OcrCue[], minConfidence: number): CueDraft[] {
     const trackIds = [...new Set(cues.map((cue) => cue.track))].sort((a, b) => a - b);
-    const perTrack = trackIds.map((track) =>
-        mergeAndFilterTrack(cues.filter((cue) => cue.track === track), minConfidence));
+    const perTrack = trackIds.map((track) => mergeAndFilterTrack(cues, track, minConfidence));
     if (perTrack.length === 0) return [];
     if (perTrack.length === 1) return perTrack[0];
 
     const topTrack = perTrack[0];
     const botTrack = perTrack[1];
     const usedBot = new Array<boolean>(botTrack.length).fill(false);
-    const combined: MergedOcrCue[] = [];
+    const combined: CueDraft[] = [];
 
     for (const top of topTrack) {
         const topDur = Math.max(top.end - top.start, 0.04);
         let matchedBot = -1;
         for (let i = 0; i < botTrack.length; i++) {
             if (usedBot[i]) continue;
-            const bot = botTrack[i]!;
+            const bot = botTrack[i];
             const overlap = Math.max(0, Math.min(top.end, bot.end) - Math.max(top.start, bot.start));
             const botDur = Math.max(bot.end - bot.start, 0.04);
             const minDur = Math.min(topDur, botDur);
@@ -133,23 +169,23 @@ function combineTracks(cues: readonly OcrCue[], minConfidence: number): MergedOc
         }
         if (matchedBot >= 0) {
             usedBot[matchedBot] = true;
-            const bot = botTrack[matchedBot]!;
+            const bot = botTrack[matchedBot];
             combined.push({
                 start: Math.min(top.start, bot.start),
                 end: Math.max(top.end, bot.end),
-                text: top.text === bot.text ? top.text : `${top.text}\n${bot.text}`,
+                rects: [...top.rects, ...bot.rects],
             });
         } else {
             combined.push(top);
         }
     }
     for (let i = 0; i < botTrack.length; i++) {
-        if (!usedBot[i]) combined.push(botTrack[i]!);
+        if (!usedBot[i]) combined.push(botTrack[i]);
     }
     for (let t = 2; t < perTrack.length; t++) combined.push(...perTrack[t]);
 
     combined.sort((a, b) => a.start - b.start);
-    const clean: MergedOcrCue[] = [];
+    const clean: CueDraft[] = [];
     for (const item of combined) {
         let start = item.start;
         const prev = clean.at(-1);
@@ -162,22 +198,41 @@ function combineTracks(cues: readonly OcrCue[], minConfidence: number): MergedOc
                 start = prev.end;
             }
         }
-        if (item.end > start + 0.03) clean.push({ start, end: item.end, text: item.text });
+        if (item.end > start + 0.03) clean.push({ start, end: item.end, rects: item.rects });
     }
     return clean;
 }
 
-/** Converts raw OCR cues into `subtle`'s editable `Subtitles` model. */
-export function ocrCuesToSubtitles(cues: readonly OcrCue[], minConfidence: number): Subtitles | null {
+/**
+ * Converts raw tracked OCR cues into `subtle`'s editable `Subtitles` model.
+ * Each tracked font/anchor region is assigned a hard-coded `REGION_n` style channel; language/style
+ * mapping is intentionally deferred to the GUI.
+ */
+export function ocrCuesToSubtitles(
+    cues: readonly OcrCue[],
+    minConfidence: number,
+    anchors: readonly OcrAnchor[] = [],
+): Subtitles | null {
     const merged = combineTracks(cues, minConfidence);
     if (merged.length === 0) return null;
+
+    const maxTrack = cues.reduce((max, cue) => Math.max(max, cue.track), 0);
+    const regionCount = Math.max(1, anchors.length, maxTrack + 1);
     const subs = new Subtitles();
-    const style = subs.styles[0];
+    const styles = Array.from({ length: regionCount }, (_, index) =>
+        SubtitleStyle.new(ocrRegionStyleName(index)));
+    subs.styles = styles;
+
     for (const cue of merged) {
         const entry = new SubtitleEntry(cue.start, cue.end);
-        entry.texts.set(style, cue.text);
-        subs.entries.push(entry);
+        for (let track = 0; track < regionCount; track++) {
+            const rects = cue.rects.filter((rect) => rect.track === track);
+            const text = rectsText(rects);
+            if (text) entry.texts.set(styles[track]!, text);
+        }
+        if (entry.texts.size > 0) subs.entries.push(entry);
     }
+    if (subs.entries.length === 0) return null;
     subs.migrated = 'text';
     return subs;
 }

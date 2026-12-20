@@ -13,7 +13,9 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: () => Promise.resolve('0.0.0') }));
 
 import type { StreamDescription } from '../lib/bindings/StreamDescription';
+import type { OcrAnchor } from '../lib/bindings/OcrAnchor';
 import type { OcrCue } from '../lib/bindings/OcrCue';
+import type { OcrRect } from '../lib/bindings/OcrRect';
 import {
     clampOcrRoi,
     DEFAULT_OCR_ROI,
@@ -21,6 +23,7 @@ import {
     isBitmapSubtitleCodec,
     isOcrSupportedPlatform,
     ocrCuesToSubtitles,
+    ocrRegionStyleName,
 } from '../lib/core/OcrUtils';
 import { RichText } from '../lib/core/RichText';
 
@@ -60,79 +63,90 @@ describe('OcrUtils', () => {
         expect(DEFAULT_OCR_ROI.y).toBeGreaterThan(0.7);
     });
 
-    function cue(
-        start: number,
-        end: number,
+    function rect(
         text: string,
+        x: number,
+        y: number,
+        width: number,
+        height: number,
         confidence = 0.99,
-        track = 0,
-    ): OcrCue {
-        return { start, end, track, text, confidence };
+    ): OcrRect {
+        return { x, y, width, height, text, confidence };
     }
 
-    test('converts raw OCR cues into editable Subtitles entries with exact timestamps', () => {
-        const subs = ocrCuesToSubtitles([
-            cue(1.24, 3.68, '今晚月色真美。'),
-            cue(65.05, 68.9, 'First line of VobSub\nSecond line of VobSub'),
-        ], 0.9);
-        expect(subs).not.toBeNull();
-        expect(subs!.migrated).toBe('text');
-        expect(subs!.entries).toHaveLength(2);
-        const style = subs!.styles[0];
-        expect(subs!.entries[0].start).toBeCloseTo(1.24, 3);
-        expect(subs!.entries[0].end).toBeCloseTo(3.68, 3);
-        expect(RichText.toString(subs!.entries[0].texts.get(style)!)).toBe('今晚月色真美。');
-        expect(subs!.entries[1].start).toBeCloseTo(65.05, 3);
-        expect(subs!.entries[1].end).toBeCloseTo(68.9, 3);
-        expect(RichText.toString(subs!.entries[1].texts.get(style)!)).toBe(
-            'First line of VobSub\nSecond line of VobSub'
-        );
-        expect(ocrCuesToSubtitles([], 0.9)).toBeNull();
-    });
+    function cue(start: number, end: number, rects: OcrRect[], track = 0): OcrCue {
+        return { start, end, track, rects };
+    }
 
-    test('merges adjacent equivalent OCR cues and drops empty or low-confidence cues', () => {
+    const manualAnchor: OcrAnchor[] = [
+        { x: 0, y: 0.8, width: 1, height: 0.2, hitCount: 0 },
+    ];
+    const bilingualAnchors: OcrAnchor[] = [
+        { x: 0.08, y: 0.845, width: 0.84, height: 0.052, hitCount: 40 },
+        { x: 0.08, y: 0.897, width: 0.84, height: 0.035, hitCount: 40 },
+    ];
+
+    function channelText(subs: NonNullable<ReturnType<typeof ocrCuesToSubtitles>>, index: number, name: string) {
+        const style = subs.styles.find((s) => s.name === name);
+        expect(style).toBeDefined();
+        const value = subs.entries[index].texts.get(style!);
+        return value === undefined ? undefined : RichText.toString(value);
+    }
+
+    test('routes each anchor track into its own REGION_n style channel', () => {
         const subs = ocrCuesToSubtitles([
-            cue(1.0, 1.2, ' hello ', 0.9),
-            cue(1.2, 2.0, 'hello', 0.8),
-            cue(2.1, 2.5, '   ', 0.9),
-            cue(3.0, 4.0, 'world', 0.9),
-            cue(5.0, 6.0, 'low', 0.59),
-            cue(6.0, 7.0, 'nan', Number.NaN),
-        ], 0.6);
-        expect(subs).not.toBeNull();
-        expect(subs!.entries).toHaveLength(2);
+            cue(1.0, 2.0, [rect('你好', 0.46, 0.855, 0.08, 0.040)], 0),
+            cue(1.0, 2.0, [rect('Hello', 0.48, 0.899, 0.04, 0.026)], 1),
+        ], 0.9, bilingualAnchors);
+        expect(subs!.entries).toHaveLength(1);
+        expect(subs!.styles.map((s) => s.name)).toEqual([
+            ocrRegionStyleName(0),
+            ocrRegionStyleName(1),
+        ]);
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('你好');
+        expect(channelText(subs!, 0, ocrRegionStyleName(1))).toBe('Hello');
         expect(subs!.entries[0].start).toBeCloseTo(1.0, 3);
         expect(subs!.entries[0].end).toBeCloseTo(2.0, 3);
-        expect(RichText.toString(subs!.entries[0].texts.get(subs!.styles[0])!)).toBe('hello');
     });
 
-    test('prefers the fuller variant when merging spacing and punctuation variants', () => {
+    test('keeps a manual region in one style while filtering and deduplicating rects', () => {
         const subs = ocrCuesToSubtitles([
-            cue(1.0, 2.0, 'ofunprecedented force.', 0.99),
-            cue(2.0, 3.0, 'of unprecedented force.', 0.97),
-            cue(3.0, 4.0, 'On the American side', 0.99),
-            cue(4.0, 5.0, 'On the American side.', 0.98),
-        ], 0.5);
-        expect(subs!.entries).toHaveLength(2);
-        expect(RichText.toString(subs!.entries[0].texts.get(subs!.styles[0])!)).toBe(
-            'of unprecedented force.'
-        );
-        expect(RichText.toString(subs!.entries[1].texts.get(subs!.styles[0])!)).toBe(
-            'On the American side.'
-        );
-        expect(subs!.entries[0].end).toBeCloseTo(3.0, 3);
-    });
-
-    test('combines wrapped top and bottom OCR tracks with offset timings', () => {
-        const subs = ocrCuesToSubtitles([
-            cue(10.0, 20.0, 'top line', 0.99, 0),
-            cue(8.7, 19.9, 'bottom line', 0.98, 1),
-        ], 0.9);
+            cue(1.0, 1.2, [
+                rect(' hello ', 0.40, 0.855, 0.20, 0.040),
+                rect('PR', 0.49, 0.965, 0.02, 0.026),
+                rect('PR', 0.49, 0.965, 0.02, 0.026),
+            ]),
+            cue(1.2, 2.0, [
+                rect('hello', 0.40, 0.855, 0.20, 0.040),
+                rect('PR', 0.49, 0.965, 0.02, 0.026),
+            ]),
+        ], 0.6, manualAnchor);
         expect(subs!.entries).toHaveLength(1);
-        expect(subs!.entries[0].start).toBeCloseTo(8.7, 3);
-        expect(subs!.entries[0].end).toBeCloseTo(20.0, 3);
-        expect(RichText.toString(subs!.entries[0].texts.get(subs!.styles[0])!)).toBe(
-            'top line\nbottom line'
-        );
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('hello\nPR');
+        expect(subs!.entries[0].start).toBeCloseTo(1.0, 3);
+        expect(subs!.entries[0].end).toBeCloseTo(2.0, 3);
     });
+
+    test('drops low-confidence rects and empty cues', () => {
+        const subs = ocrCuesToSubtitles([
+            cue(1.0, 2.0, [rect('kept', 0.45, 0.855, 0.10, 0.04)]),
+            cue(2.1, 2.5, [rect('   ', 0.45, 0.855, 0.10, 0.04)]),
+            cue(3.0, 4.0, [rect('low', 0.45, 0.855, 0.10, 0.04, 0.59)]),
+        ], 0.6, manualAnchor);
+        expect(subs!.entries).toHaveLength(1);
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('kept');
+    });
+
+    test('prefers the fuller variant when merging punctuation and spacing variants', () => {
+        const subs = ocrCuesToSubtitles([
+            cue(1.0, 2.0, [rect('ofunprecedented force.', 0.35, 0.89, 0.30, 0.03)]),
+            cue(2.0, 3.0, [rect('of unprecedented force.', 0.35, 0.89, 0.30, 0.03)]),
+            cue(3.0, 4.0, [rect('On the American side', 0.35, 0.89, 0.30, 0.03)]),
+            cue(4.0, 5.0, [rect('On the American side.', 0.35, 0.89, 0.30, 0.03)]),
+        ], 0.5, manualAnchor);
+        expect(subs!.entries).toHaveLength(2);
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('of unprecedented force.');
+        expect(channelText(subs!, 1, ocrRegionStyleName(0))).toBe('On the American side.');
+    });
+
 });

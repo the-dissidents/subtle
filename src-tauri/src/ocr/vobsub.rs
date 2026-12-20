@@ -13,7 +13,7 @@ use tauri::ipc::Channel;
 use crate::media::{demux, units};
 
 use super::{
-    OcrCue, OcrEvent,
+    OcrCue, OcrEvent, OcrRect,
     engine::OcrSession,
     preprocess::{GrayBuffer, RawBitmapRect, prepare_bitmap_rects},
     resolve_time_range,
@@ -279,7 +279,28 @@ pub fn run_vobsub_ocr(
         }
 
         let ocr_out = ocr_session.recognize_gray(&prepared_buf, cancel_flag)?;
-        if ocr_out.text.trim().is_empty() {
+        let image_w = f64::from(prepared_buf.width.max(1));
+        let image_h = f64::from(prepared_buf.height.max(1));
+        let mut rects = Vec::new();
+        for block in &ocr_out.blocks {
+            let text = block.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let x = (f64::from(block.bbox.x) / image_w).clamp(0.0, 1.0);
+            let y = (f64::from(block.bbox.y) / image_h).clamp(0.0, 1.0);
+            let width = (f64::from(block.bbox.width) / image_w).clamp(0.0, 1.0 - x);
+            let height = (f64::from(block.bbox.height) / image_h).clamp(0.0, 1.0 - y);
+            rects.push(OcrRect {
+                x,
+                y,
+                width,
+                height,
+                text: text.to_string(),
+                confidence: block.confidence,
+            });
+        }
+        if rects.is_empty() {
             continue;
         }
 
@@ -301,8 +322,7 @@ pub fn run_vobsub_ocr(
             start: start_sec,
             end: end_sec,
             track: 0,
-            text: ocr_out.text,
-            confidence: ocr_out.confidence,
+            rects,
         });
 
         if is_open_ended {

@@ -300,13 +300,14 @@ pub(super) fn run_anchor_fast_pipeline(
     let total_segments = segments.len();
     let mut cues: Vec<OcrCue> = Vec::new();
     for seg in segments {
-        if let Some(recognized) = seg.text {
+        if let Some(recognized) = seg.text
+            && !recognized.rects.is_empty()
+        {
             cues.push(OcrCue {
                 start: seg.start,
                 end: seg.end,
                 track: seg.anchor_idx,
-                text: recognized.text,
-                confidence: recognized.confidence,
+                rects: recognized.rects,
             });
         }
     }

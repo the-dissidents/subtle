@@ -11,7 +11,7 @@ import { Basic } from '../Basic';
 import {
   MAPI,
   type OcrAnchor,
-  type OcrDetectedBox,
+  type OcrRect,
   type OcrLanguageInfo,
   type OcrPreviewFrame,
   type OcrRoi,
@@ -179,8 +179,8 @@ const LIVE_PREVIEW_INTERVAL_MS = 1000;
 let livePreviewTimer: ReturnType<typeof setInterval> | undefined;
 let livePreviewBusy = false;
 let livePreviewSeq = 0;
-let latestDetection: { time: number; boxes: OcrDetectedBox[] } | null = null;
-let liveDetectedBoxes = $state<OcrDetectedBox[]>([]);
+let latestDetection: { time: number; boxes: OcrRect[] } | null = null;
+let liveDetectedBoxes = $state<OcrRect[]>([]);
 
 const selectedLangInfo = $derived(languages.find((l) => l.tag === language));
 const roiPixelSummary = $derived.by(() => {
@@ -535,7 +535,7 @@ async function startOcr() {
             isAutoProbingAnchors = false;
             activeTaskId = null;
             stopLivePreview();
-            const parsed = ocrCuesToSubtitles(ev.data.cues, confidenceThreshold);
+            const parsed = ocrCuesToSubtitles(ev.data.cues, confidenceThreshold, detectedAnchors);
             if (parsed && parsed.entries.length > 0) {
               recognizedCount = parsed.entries.length;
               completedSubs = parsed;
@@ -571,7 +571,7 @@ async function startOcr() {
             activeTaskId = null;
             stopLivePreview();
 
-            const parsed = ocrCuesToSubtitles(ev.data.cues, confidenceThreshold);
+            const parsed = ocrCuesToSubtitles(ev.data.cues, confidenceThreshold, detectedAnchors);
             if (!parsed || parsed.entries.length === 0) {
               recognizedCount = 0;
               errorMessage = $_('ocrdialog.empty-result');

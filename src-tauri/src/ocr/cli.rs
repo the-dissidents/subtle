@@ -57,6 +57,7 @@ struct Options {
     show_boxes: bool,
     show_progress: bool,
     srt_out: Option<PathBuf>,
+    json_out: Option<PathBuf>,
     verbose: bool,
 }
 
@@ -83,6 +84,7 @@ impl Default for Options {
             show_boxes: false,
             show_progress: false,
             srt_out: None,
+            json_out: None,
             verbose: false,
         }
     }
@@ -181,6 +183,12 @@ fn parse_args() -> Result<Option<Options>, String> {
                         .ok_or_else(|| "missing value for --srt-out".to_string())?,
                 ));
             }
+            "--json-out" => {
+                opts.json_out = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "missing value for --json-out".to_string())?,
+                ));
+            }
             "--verbose" => opts.verbose = true,
             "-h" | "--help" => {
                 print_help();
@@ -223,6 +231,7 @@ fn print_help() {
            --boxes              Print DetectedBoxes events\n\
            --progress           Print progress events\n\
            --srt-out <file>     Write final SRT to a file instead of stdout\n\
+           --json-out <file>    Write raw OcrCue JSON to a file\n\
            --verbose            Print debug logs (frame OCR blocks, timings)\n"
     );
 }
@@ -274,6 +283,28 @@ fn normalized_ocr_key(text: &str) -> String {
         .collect()
 }
 
+fn cue_text_and_confidence(cue: &OcrCue) -> (String, f32) {
+    let mut lines = Vec::new();
+    let mut weighted_sum = 0.0f32;
+    let mut weight_total = 0.0f32;
+    for rect in &cue.rects {
+        let text = rect.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let weight = text.chars().count().max(1) as f32;
+        weighted_sum += rect.confidence * weight;
+        weight_total += weight;
+        lines.push(text);
+    }
+    let confidence = if weight_total > 0.0 {
+        weighted_sum / weight_total
+    } else {
+        0.0
+    };
+    (lines.join("\n"), confidence)
+}
+
 /// Test-only simulation of frontend OCR post-processing: filter, merge adjacent equivalent cues,
 /// and resolve per-track overlaps.
 fn merge_and_filter_track(cues: &[OcrCue], min_confidence: f32) -> Vec<CliFinalCue> {
@@ -281,12 +312,12 @@ fn merge_and_filter_track(cues: &[OcrCue], min_confidence: f32) -> Vec<CliFinalC
     sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
     let mut out: Vec<CliFinalCue> = Vec::new();
     for raw in sorted {
-        let text = raw.text.trim().to_string();
+        let (text, confidence) = cue_text_and_confidence(raw);
         if text.is_empty()
             || !raw.start.is_finite()
             || !raw.end.is_finite()
-            || !raw.confidence.is_finite()
-            || raw.confidence < min_confidence
+            || !confidence.is_finite()
+            || confidence < min_confidence
         {
             continue;
         }
@@ -502,6 +533,13 @@ fn run(opts: Options) -> Result<(), String> {
     let elapsed = started.elapsed().as_secs_f64();
     match result {
         Some(cues) => {
+            if let Some(path) = &opts.json_out {
+                let json = serde_json::to_string_pretty(&cues)
+                    .map_err(|e| format!("failed to serialize raw cues: {e}"))?;
+                std::fs::write(path, json)
+                    .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+                eprintln!("wrote raw cues {}", path.display());
+            }
             let final_cues = combine_tracks(&cues, opts.confidence_threshold);
             let srt = format_srt(&final_cues);
             eprintln!("done cues={} elapsed={elapsed:.2}s", final_cues.len());

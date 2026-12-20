@@ -117,7 +117,7 @@ pub fn resolve_time_range(
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct OcrDetectedBox {
+pub struct OcrRect {
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -127,6 +127,7 @@ pub struct OcrDetectedBox {
 }
 
 /// One raw tracked OCR subtitle cue returned by hard-sub or bitmap-subtitle pipelines.
+/// `rects` holds the per-line recognized boxes with text and confidence.
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -134,8 +135,7 @@ pub struct OcrCue {
     pub start: f64,
     pub end: f64,
     pub track: usize,
-    pub text: String,
-    pub confidence: f32,
+    pub rects: Vec<OcrRect>,
 }
 
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -151,7 +151,7 @@ pub enum OcrEvent {
         speed_up: f64,
     },
     #[serde(rename_all = "camelCase")]
-    DetectedBoxes { time: f64, boxes: Vec<OcrDetectedBox> },
+    DetectedBoxes { time: f64, boxes: Vec<OcrRect> },
     #[serde(rename_all = "camelCase")]
     AnchorsDetected { anchors: Vec<OcrAnchor> },
     #[serde(rename_all = "camelCase")]

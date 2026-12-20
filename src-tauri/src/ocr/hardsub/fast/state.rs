@@ -5,12 +5,11 @@ use std::time::Instant;
 use tauri::ipc::Channel;
 
 use crate::ocr::{
-    OcrEvent,
+    OcrEvent, OcrRect,
     engine::OcrSession,
     preprocess::{
-        GLYPH_MATCH_RECALL, GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
+        GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
         count_emerged_glyph_cells, compare_signatures, estimate_template_match,
-        glyph_presence_ratio,
     },
 };
 
@@ -48,6 +47,7 @@ struct ReadingVote {
     count: u32,
     confidence: f32,
     bbox: GridBBox,
+    rects: Vec<OcrRect>,
 }
 
 pub(super) struct ActiveLineState {
@@ -146,6 +146,7 @@ fn record_reading_string(
     text: &str,
     confidence: f32,
     bbox: GridBBox,
+    rects: Vec<OcrRect>,
 ) {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -160,14 +161,17 @@ fn record_reading_string(
         count: 0,
         confidence: 0.0,
         bbox,
+        rects: rects.clone(),
     });
     entry.count += 1;
     entry.confidence = entry.confidence.max(confidence);
     if display_score(trimmed) > display_score(&entry.text) {
         entry.text = trimmed.to_string();
         entry.bbox = bbox;
+        entry.rects = rects;
     } else if display_score(trimmed) == display_score(&entry.text) {
         entry.bbox = bbox;
+        entry.rects = rects;
     }
     let winner = act
         .readings
@@ -177,12 +181,20 @@ fn record_reading_string(
                 .partial_cmp(&(b.count, b.confidence))
                 .unwrap_or(std::cmp::Ordering::Equal)
         })
-        .map(|vote| (vote.text.clone(), vote.confidence, vote.bbox));
-    if let Some((winner_text, winner_conf, winner_bbox)) = winner {
+        .map(|vote| {
+            (
+                vote.text.clone(),
+                vote.confidence,
+                vote.bbox,
+                vote.rects.clone(),
+            )
+        });
+    if let Some((winner_text, winner_conf, winner_bbox, winner_rects)) = winner {
         segments[act.seg_id].text = Some(RecognizedFrame {
             text: winner_text,
             confidence: winner_conf,
             bbox: winner_bbox,
+            rects: winner_rects,
         });
         act.bbox = winner_bbox;
     }
@@ -199,6 +211,7 @@ fn record_reading(
         &recognized.text,
         recognized.confidence,
         recognized.bbox,
+        recognized.rects.clone(),
     );
 }
 
@@ -417,12 +430,10 @@ fn handle_active(
         return Ok(());
     }
 
-    let glyph_recall = glyph_presence_ratio(&template_clone, bbox, &curr_sig);
     let fade_check = estimate_template_match(&template_clone, bbox, &curr_sig);
-    let line_present = glyph_recall >= GLYPH_MATCH_RECALL
-        || fade_check.is_some_and(|est| {
-            est.correlation >= TEMPLATE_MATCH_CORRELATION && est.opacity >= TEMPLATE_MIN_OPACITY
-        });
+    let line_present = fade_check.is_some_and(|est| {
+        est.correlation >= TEMPLATE_MATCH_CORRELATION && est.opacity >= TEMPLATE_MIN_OPACITY
+    });
     if line_present {
         let curr_energy = bbox_highpass_energy(&curr_sig, bbox);
         let should_verify = line_bbox.is_some() && ctx.frame_time >= next_verify_time;

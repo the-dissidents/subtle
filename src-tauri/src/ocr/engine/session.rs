@@ -264,16 +264,11 @@ impl OcrSession {
         };
 
         let mut blocks = Vec::new();
-        let mut weighted_conf_sum = 0.0f32;
-        let mut total_weight = 0.0f32;
         for (line_box, rec) in boxes.into_iter().zip(recognized) {
             let text = rec.text.trim().to_string();
             if text.is_empty() {
                 continue;
             }
-            let weight = text.chars().count().max(1) as f32;
-            weighted_conf_sum += rec.score * weight;
-            total_weight += weight;
             blocks.push(OcrTextBlock {
                 text,
                 confidence: rec.score.clamp(0.01, 0.999),
@@ -285,22 +280,8 @@ impl OcrSession {
             log_frame_result(&[], started);
             return Ok(OcrFrameOutput::default());
         }
-        let confidence = if total_weight > 0.0 {
-            (weighted_conf_sum / total_weight).clamp(0.01, 0.999)
-        } else {
-            0.0
-        };
         log_frame_result(&blocks, started);
-        let text = blocks
-            .iter()
-            .map(|block| block.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        Ok(OcrFrameOutput {
-            text,
-            confidence,
-            blocks,
-        })
+        Ok(OcrFrameOutput { blocks })
     }
 
 }
