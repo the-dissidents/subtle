@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 
 use crate::ocr::{
-    OcrAnchor, OcrRect, OcrEvent,
+    OcrAnchor, OcrEvent, OcrImpression, OcrRect,
     engine::{OcrFrameOutput, OcrLineBox, OcrSession},
-    preprocess::{GridBBox, RoiExtractor, RoiSignature, lines_to_grid_bbox},
+    preprocess::{GridBBox, RoiExtractor, RoiSignature, extract_impression, lines_to_grid_bbox},
 };
 
 #[derive(Clone)]
@@ -87,6 +87,7 @@ fn detected_boxes_from_output(
                 height,
                 text: block.text.clone(),
                 confidence: block.confidence,
+                impression: None,
             })
         })
         .collect()
@@ -172,6 +173,38 @@ fn extra_block_owner(cx: f64, cy: f64, anchors: &[OcrAnchor]) -> Option<usize> {
         .map(|(idx, _)| idx)
 }
 
+fn sample_box_impression(
+    roi_extractor: &mut RoiExtractor,
+    frame: &ffmpeg::frame::Video,
+    frame_size: (u32, u32),
+    rect: (f32, f32, f32, f32),
+    rgb_buf: &mut image::RgbImage,
+) -> Option<OcrImpression> {
+    let (fx, fy, fw, fh) = rect;
+    if !fx.is_finite()
+        || !fy.is_finite()
+        || !fw.is_finite()
+        || !fh.is_finite()
+        || frame_size.0 == 0
+        || frame_size.1 == 0
+    {
+        return None;
+    }
+    let frame_w = i64::from(frame_size.0);
+    let frame_h = i64::from(frame_size.1);
+    let pad = (fh * 0.08).clamp(1.0, 6.0);
+    let x0 = ((fx - pad).floor() as i64).clamp(0, frame_w) as u32;
+    let y0 = ((fy - pad).floor() as i64).clamp(0, frame_h) as u32;
+    let x1 = ((fx + fw + pad).ceil() as i64).clamp(0, frame_w) as u32;
+    let y1 = ((fy + fh + pad).ceil() as i64).clamp(0, frame_h) as u32;
+    if x1 <= x0 + 1 || y1 <= y0 + 1 {
+        return None;
+    }
+    let px_rect = (x0, y0, x1 - x0, y1 - y0);
+    roi_extractor.extract_rgb_unenhanced(frame, px_rect, rgb_buf).ok()?;
+    extract_impression(rgb_buf, frame_size.1)
+}
+
 /// Minimal OCR step for one frame of interest: run the full DBNet detector and
 /// recognizer on a context-expanded view of the anchor ROI, keep blocks belonging to this
 /// anchor (or extra blocks assigned to it), then keep the result only if its confidence
@@ -192,6 +225,7 @@ pub(super) fn recognize_frame_roi(
     high_contrast: bool,
     confidence_threshold: f32,
     rgb_buf: &mut image::RgbImage,
+    impression_rgb_buf: &mut image::RgbImage,
     cancel_flag: &AtomicBool,
     ocr_cache: &mut Option<CachedOcrOutput>,
 ) -> Result<FrameOcrResult, String> {
@@ -288,6 +322,13 @@ pub(super) fn recognize_frame_roi(
             extra_weight += weight;
             extra_text_parts.push(trimmed);
         }
+        let impression = sample_box_impression(
+            roi_extractor,
+            frame,
+            frame_size,
+            (frame_x, frame_y, frame_w, frame_h),
+            impression_rgb_buf,
+        );
         let x = (f64::from(frame_x) / frame_w_f).clamp(0.0, 1.0);
         let y = (f64::from(frame_y) / frame_h_f).clamp(0.0, 1.0);
         let width = (f64::from(frame_w) / frame_w_f).clamp(0.0, 1.0 - x);
@@ -299,6 +340,7 @@ pub(super) fn recognize_frame_roi(
             height,
             text: trimmed.to_string(),
             confidence: block.confidence,
+            impression,
         });
     }
 

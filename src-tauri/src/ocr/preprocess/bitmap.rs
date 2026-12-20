@@ -23,7 +23,7 @@ fn argb_to_alpha_luma(argb: u32) -> (u8, u8) {
 }
 
 /// Converts one paletted subtitle bitmap into a tightly auto-cropped grayscale patch
-/// where glyph strokes are dark ink (`0..180`) on a pure white background (`255`).
+/// where subtitle strokes are dark ink (`0..180`) on a pure white background (`255`).
 fn render_and_autocrop_rect(rect: &RawBitmapRect<'_>) -> Option<(i32, GrayBuffer)> {
     let w = rect.w as usize;
     let h = rect.h as usize;
@@ -82,7 +82,7 @@ fn render_and_autocrop_rect(rect: &RawBitmapRect<'_>) -> Option<(i32, GrayBuffer
         }
     }
 
-    let bright_glyph_fill = if flat_palette || interior_count == 0 || boundary_count == 0 {
+    let bright_fill = if flat_palette || interior_count == 0 || boundary_count == 0 {
         true
     } else {
         (interior_luma_sum * boundary_count) >= (boundary_luma_sum * interior_count)
@@ -97,7 +97,7 @@ fn render_and_autocrop_rect(rect: &RawBitmapRect<'_>) -> Option<(i32, GrayBuffer
         }
         if flat_palette {
             ink_lut[i] = (255u32.saturating_sub(a)) as u8;
-        } else if bright_glyph_fill {
+        } else if bright_fill {
             let fg = (u32::from(lut_luma[i]) * a + 127) / 255;
             ink_lut[i] = (255u32.saturating_sub(fg)) as u8;
         } else {

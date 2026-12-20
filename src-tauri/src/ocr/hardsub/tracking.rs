@@ -3,8 +3,8 @@ use log::info;
 
 use crate::media::{accel, demux};
 use crate::ocr::preprocess::{
-    GLYPH_MATCH_RECALL, GridBBox, RoiSignature, count_emerged_glyph_cells, estimate_template_match,
-    glyph_presence_ratio,
+    FILL_MATCH_RECALL, GridBBox, RoiSignature, count_emerged_fill_cells, estimate_template_match,
+    fill_presence_ratio,
 };
 
 use super::{IDLE_OVERLAP_SLOTS, RoiSlot};
@@ -12,8 +12,8 @@ use super::{IDLE_OVERLAP_SLOTS, RoiSlot};
 /// Continuous `[0.0, 1.0]` estimator of how much of the confirmed subtitle inside `bbox` (`full_sig`)
 /// has already materialized in `candidate` relative to `idle_anchor`:
 /// - Combines a 2D patch-correlated least-squares luminance projection (linearly sensitive down to
-///   ~15% fade-in opacity, long before binary glyph thresholds fire at ~65% opacity!) with
-///   `idle_anchor`-independent outlined-glyph presence (for simultaneous scene-cut subtitle entries).
+///   ~15% fade-in opacity, long before binary fill thresholds fire at ~65% opacity!) with
+///   `idle_anchor`-independent subtitle fill presence (for simultaneous scene-cut subtitle entries).
 pub(super) fn estimate_onset_progress(
     idle_anchor: &RoiSignature,
     full_sig: &RoiSignature,
@@ -56,7 +56,7 @@ pub(super) fn estimate_onset_progress(
                 let dc = lc - li;
                 cand_bbox_sq += dc * dc;
 
-                if full_sig.glyph_mask[idx] != 0 || full_sig.stroke_mask[idx] != 0 {
+                if full_sig.fill_mask[idx] != 0 || full_sig.stroke_mask[idx] != 0 {
                     let lf = i64::from(full_sig.luma[idx]);
                     let df = lf - li;
                     if df.abs() >= 18 {
@@ -80,7 +80,7 @@ pub(super) fn estimate_onset_progress(
     if luma_alpha == 0.0
         && (idle_anchor.grid_w != full_sig.grid_w
             || idle_anchor.luma.len() != full_sig.luma.len()
-            || count_emerged_glyph_cells(idle_anchor, full_sig) < 4)
+            || count_emerged_fill_cells(idle_anchor, full_sig) < 4)
     {
         return None;
     }
@@ -194,7 +194,7 @@ pub(super) fn locate_transition_start(
         return off_time;
     }
     let off_sig = slots[off_idx].ensure_signature().clone();
-    if glyph_presence_ratio(new_confirmed_sig, new_bbox, &off_sig) >= GLYPH_MATCH_RECALL {
+    if fill_presence_ratio(new_confirmed_sig, new_bbox, &off_sig) >= FILL_MATCH_RECALL {
         return off_time;
     }
 

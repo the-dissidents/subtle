@@ -5,6 +5,7 @@ import { SubtitleEntry, SubtitleStyle, Subtitles } from "$lib/core/Subtitles.sve
 import type { OcrCue } from "$lib/bindings/OcrCue";
 import type { OcrRect } from "$lib/bindings/OcrRect";
 import type { OcrAnchor } from "$lib/bindings/OcrAnchor";
+import { clusterOcrLines, type OcrClusterLine } from "./OcrClustering";
 
 /** OCR is compiled out on Intel Macs (the universal x86_64 slice). */
 export function isOcrSupportedPlatform(
@@ -216,8 +217,9 @@ function anchorIndexForRect(rect: OcrRect, anchors: readonly OcrAnchor[]): numbe
 
 /**
  * Converts raw tracked OCR cues into `subtle`'s editable `Subtitles` model.
- * Each tracked font/anchor region is assigned a hard-coded `REGION_n` style channel; language/style
- * mapping is intentionally deferred to the GUI.
+ * Lines are clustered by visual impression (color/size) and placement; main clusters become
+ * `REGION_n` style channels, while background/out-of-anchor lines share a single `EXTRA` style.
+ * Language/style mapping is intentionally deferred to the GUI.
  */
 export function ocrCuesToSubtitles(
     cues: readonly OcrCue[],
@@ -227,32 +229,48 @@ export function ocrCuesToSubtitles(
     const merged = combineTracks(cues, minConfidence);
     if (merged.length === 0) return null;
 
-    const maxTrack = cues.reduce((max, cue) => Math.max(max, cue.track), 0);
-    const regionCount = Math.max(1, anchors.length, maxTrack + 1);
     const useAnchors = anchors.length > 0;
-    const hasExtra = useAnchors && merged.some((cue) =>
-        cue.rects.some((rect) => anchorIndexForRect(rect, anchors) < 0));
-    const subs = new Subtitles();
-    const regionStyles = Array.from({ length: regionCount }, (_, index) =>
+    const clusterLines: OcrClusterLine[] = [];
+    for (let cueIndex = 0; cueIndex < merged.length; cueIndex++) {
+        const cue = merged[cueIndex]!;
+        for (const rect of cue.rects) {
+            const anchorIndex = useAnchors ? anchorIndexForRect(rect, anchors) : rect.track;
+            clusterLines.push({
+                cueIndex,
+                rect,
+                regionIndex: anchorIndex,
+                insideAnchor: anchorIndex >= 0,
+            });
+        }
+    }
+    const assignment = clusterOcrLines(clusterLines);
+    const regionStyles = Array.from({ length: assignment.mainClusterCount }, (_, index) =>
         SubtitleStyle.new(ocrRegionStyleName(index)));
-    const extraStyle = hasExtra ? SubtitleStyle.new(OCR_EXTRA_STYLE_NAME) : null;
+    const extraStyle = assignment.hasExtra ? SubtitleStyle.new(OCR_EXTRA_STYLE_NAME) : null;
+    const subs = new Subtitles();
     subs.styles = extraStyle ? [...regionStyles, extraStyle] : regionStyles;
 
-    for (const cue of merged) {
+    const cueTexts = merged.map(() => ({
+        regions: Array.from({ length: assignment.mainClusterCount }, () => [] as string[]),
+        extra: [] as string[],
+    }));
+    for (let lineIndex = 0; lineIndex < clusterLines.length; lineIndex++) {
+        const line = clusterLines[lineIndex]!;
+        const texts = cueTexts[line.cueIndex]!;
+        const styleIndex = assignment.lineStyles[lineIndex]!;
+        if (styleIndex >= 0) texts.regions[styleIndex]!.push(line.rect.text);
+        else texts.extra.push(line.rect.text);
+    }
+    for (let cueIndex = 0; cueIndex < merged.length; cueIndex++) {
+        const cue = merged[cueIndex]!;
+        const texts = cueTexts[cueIndex]!;
         const entry = new SubtitleEntry(cue.start, cue.end);
-        const regionTexts = Array.from({ length: regionCount }, () => [] as string[]);
-        const extraTexts: string[] = [];
-        for (const rect of cue.rects) {
-            const region = useAnchors ? anchorIndexForRect(rect, anchors) : rect.track;
-            if (region >= 0 && region < regionCount) regionTexts[region].push(rect.text);
-            else if (extraStyle) extraTexts.push(rect.text);
-        }
-        for (let region = 0; region < regionCount; region++) {
-            const text = joinTexts(regionTexts[region]);
+        for (let region = 0; region < assignment.mainClusterCount; region++) {
+            const text = joinTexts(texts.regions[region]!);
             if (text) entry.texts.set(regionStyles[region]!, text);
         }
         if (extraStyle) {
-            const text = joinTexts(extraTexts);
+            const text = joinTexts(texts.extra);
             if (text) entry.texts.set(extraStyle, text);
         }
         if (entry.texts.size > 0) subs.entries.push(entry);

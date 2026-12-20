@@ -9,7 +9,7 @@ use crate::ocr::{
     engine::OcrSession,
     preprocess::{
         GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
-        count_emerged_glyph_cells, compare_signatures, estimate_template_match,
+        count_emerged_fill_cells, compare_signatures, estimate_template_match,
     },
 };
 
@@ -90,6 +90,7 @@ pub(super) struct TickContext<'a> {
     pub(super) ocr_session: &'a mut OcrSession,
     pub(super) roi_extractor: &'a mut RoiExtractor,
     pub(super) ocr_rgb_buf: &'a mut image::RgbImage,
+    pub(super) impression_rgb_buf: &'a mut image::RgbImage,
     pub(super) cancel_flag: &'a AtomicBool,
     pub(super) ocr_cache: &'a mut Option<CachedOcrOutput>,
     pub(super) channel: &'a Channel<OcrEvent>,
@@ -116,6 +117,7 @@ impl TickContext<'_> {
             self.high_contrast,
             self.confidence_threshold,
             &mut *self.ocr_rgb_buf,
+            &mut *self.impression_rgb_buf,
             self.cancel_flag,
             &mut *self.ocr_cache,
         )?;
@@ -304,7 +306,7 @@ fn handle_initial_anchor(
     Ok(())
 }
 
-/// Idle state: wait for emerging glyphs, then locate the compensated onset and start a segment.
+/// Idle state: wait for emerging subtitle fill, then locate the compensated onset and start a segment.
 fn handle_idle(
     a_idx: usize,
     tr: &mut AnchorTracker,
@@ -314,7 +316,7 @@ fn handle_idle(
     ctx: &mut TickContext<'_>,
 ) -> Result<(), String> {
     let diff = compare_signatures(&tr.idle_anchor_sig, &curr_sig);
-    let emerged = count_emerged_glyph_cells(&tr.idle_anchor_sig, &curr_sig);
+    let emerged = count_emerged_fill_cells(&tr.idle_anchor_sig, &curr_sig);
     let onset = line_bbox.is_some()
         && (emerged >= 8 || diff.changed_enough(IDLE_CHANGE_MAD_THRESHOLD, IDLE_CHANGE_STROKE_XOR_THRESHOLD));
 
@@ -335,7 +337,7 @@ fn handle_idle(
     let min_start = tr.prev_seg_end.max(ctx.window.t_start);
     let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
     let Some(recognized) = recognized else {
-        // Background motion/texture can trigger the cheap glyph trim before a readable subtitle
+        // Background motion/texture can trigger the cheap line trim before a readable subtitle
         // exists. Keep the idle anchor and ring intact so a real fading cue can still be located
         // from the full ring history when OCR succeeds on a later coarse tick.
         return Ok(());

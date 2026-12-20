@@ -16,8 +16,8 @@ export default defineConfig(() => ({
         svelte(),
         inspect(),
         visualizer({
-        template: 'treemap',
-        gzipSize: true,
+            template: 'treemap',
+            gzipSize: true,
         })
     ],
 

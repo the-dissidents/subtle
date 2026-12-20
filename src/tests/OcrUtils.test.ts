@@ -16,6 +16,7 @@ import type { StreamDescription } from '../lib/bindings/StreamDescription';
 import type { OcrAnchor } from '../lib/bindings/OcrAnchor';
 import type { OcrCue } from '../lib/bindings/OcrCue';
 import type { OcrRect } from '../lib/bindings/OcrRect';
+import type { OcrImpression } from '../lib/bindings/OcrImpression';
 import {
     clampOcrRoi,
     DEFAULT_OCR_ROI,
@@ -64,6 +65,10 @@ describe('OcrUtils', () => {
         expect(DEFAULT_OCR_ROI.y).toBeGreaterThan(0.7);
     });
 
+    function impression(r: number, g: number, b: number, height = 0.04): OcrImpression {
+        return { color: { r, g, b }, outlineColor: null, height };
+    }
+
     function rect(
         text: string,
         x: number,
@@ -71,8 +76,9 @@ describe('OcrUtils', () => {
         width: number,
         height: number,
         confidence = 0.99,
+        imp: OcrImpression | null = null,
     ): OcrRect {
-        return { x, y, width, height, text, confidence };
+        return { x, y, width, height, text, confidence, impression: imp };
     }
 
     function cue(start: number, end: number, rects: OcrRect[], track = 0): OcrCue {
@@ -132,6 +138,79 @@ describe('OcrUtils', () => {
         expect(subs!.styles.map((s) => s.name)).toContain(OCR_EXTRA_STYLE_NAME);
         expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('你好');
         expect(channelText(subs!, 0, OCR_EXTRA_STYLE_NAME)).toBe('* disclaimer');
+    });
+
+    test('separates differently styled background text into the single EXTRA bucket', () => {
+        const white = impression(254, 254, 254);
+        const red = impression(220, 40, 40);
+        const cues: OcrCue[] = [];
+        for (let i = 0; i < 10; i++) {
+            cues.push(cue(i + 1, i + 1.8, [
+                rect(`main ${i}`, 0.40, 0.855, 0.20, 0.043, 0.99, white),
+            ], 0));
+        }
+        cues.push(cue(20, 21, [
+            rect('red background', 0.40, 0.855, 0.20, 0.043, 0.99, red),
+            rect('missing impression', 0.40, 0.855, 0.20, 0.043, 0.99, null),
+        ], 0));
+        const subs = ocrCuesToSubtitles(cues, 0.9, bilingualAnchors);
+        expect(subs!.styles.map((s) => s.name)).toEqual([
+            ocrRegionStyleName(0),
+            OCR_EXTRA_STYLE_NAME,
+        ]);
+        expect(subs!.entries).toHaveLength(11);
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('main 0');
+        expect(channelText(subs!, 10, ocrRegionStyleName(0))).toBeUndefined();
+        expect(channelText(subs!, 10, OCR_EXTRA_STYLE_NAME)).toBe('red background\nmissing impression');
+    });
+
+    test('merges same-style stacked lines across anchor bands into one multi-line channel', () => {
+        const white = impression(254, 254, 254);
+        const subs = ocrCuesToSubtitles([
+            cue(1.0, 2.0, [rect('第一行', 0.40, 0.855, 0.20, 0.042, 0.99, white)], 0),
+            cue(1.0, 2.0, [rect('second line', 0.40, 0.899, 0.20, 0.042, 0.99, white)], 1),
+        ], 0.9, bilingualAnchors);
+        expect(subs!.styles.map((s) => s.name)).toEqual([ocrRegionStyleName(0)]);
+        expect(subs!.entries).toHaveLength(1);
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('第一行\nsecond line');
+    });
+
+    test('keeps differently sized bilingual lines in separate channels', () => {
+        const white = impression(254, 254, 254);
+        const subs = ocrCuesToSubtitles([
+            cue(1.0, 2.0, [rect('你好', 0.46, 0.855, 0.08, 0.043, 0.99, white)], 0),
+            cue(1.0, 2.0, [rect('Hello', 0.48, 0.899, 0.04, 0.031, 0.99, white)], 1),
+        ], 0.9, bilingualAnchors);
+        expect(subs!.styles.map((s) => s.name)).toEqual([
+            ocrRegionStyleName(0),
+            ocrRegionStyleName(1),
+        ]);
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('你好');
+        expect(channelText(subs!, 0, ocrRegionStyleName(1))).toBe('Hello');
+    });
+
+    test('collapses all background styles and out-of-anchor lines into one EXTRA style', () => {
+        const white = impression(254, 254, 254);
+        const red = impression(220, 40, 40);
+        const blue = impression(40, 80, 220);
+        const cues: OcrCue[] = [];
+        for (let i = 0; i < 10; i++) {
+            cues.push(cue(i + 1, i + 1.8, [
+                rect(`main ${i}`, 0.40, 0.855, 0.20, 0.043, 0.99, white),
+            ], 0));
+        }
+        cues.push(cue(20, 21, [rect('red', 0.40, 0.855, 0.20, 0.043, 0.99, red)], 0));
+        cues.push(cue(21, 22, [rect('blue', 0.40, 0.855, 0.20, 0.043, 0.99, blue)], 0));
+        cues.push(cue(22, 23, [rect('corner', 0.01, 0.95, 0.30, 0.026, 0.99, white)], 0));
+        const subs = ocrCuesToSubtitles(cues, 0.9, bilingualAnchors);
+        expect(subs!.styles.map((s) => s.name)).toEqual([
+            ocrRegionStyleName(0),
+            OCR_EXTRA_STYLE_NAME,
+        ]);
+        expect(subs!.entries).toHaveLength(13);
+        expect(channelText(subs!, 10, OCR_EXTRA_STYLE_NAME)).toBe('red');
+        expect(channelText(subs!, 11, OCR_EXTRA_STYLE_NAME)).toBe('blue');
+        expect(channelText(subs!, 12, OCR_EXTRA_STYLE_NAME)).toBe('corner');
     });
 
     test('keeps a manual region in one style while filtering rects', () => {

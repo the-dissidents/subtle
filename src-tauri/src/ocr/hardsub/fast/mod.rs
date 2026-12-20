@@ -120,6 +120,7 @@ pub(super) fn run_anchor_fast_pipeline(
     let mut segments: Vec<CandidateSegment> = Vec::new();
     let mut recognized_valid_slices = 0usize;
     let mut ocr_rgb_buf = image::RgbImage::new(1, 1);
+    let mut impression_rgb_buf = image::RgbImage::new(1, 1);
 
     let mut last_buffered_time = f64::NEG_INFINITY;
     let mut last_coarse_time = f64::NEG_INFINITY;
@@ -223,6 +224,7 @@ pub(super) fn run_anchor_fast_pipeline(
                 ocr_session,
                 roi_extractor: &mut roi_extractor,
                 ocr_rgb_buf: &mut ocr_rgb_buf,
+                impression_rgb_buf: &mut impression_rgb_buf,
                 cancel_flag: cancel_flag.as_ref(),
                 ocr_cache: &mut ocr_cache,
                 channel,

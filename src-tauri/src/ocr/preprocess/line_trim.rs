@@ -9,18 +9,18 @@ pub fn detect_subtitle_line(sig: &RoiSignature) -> Option<GridBBox> {
     if gw < 8 || gh < 4 {
         return None;
     }
-    if sig.glyph_count < 5 && sig.stroke_density < 0.010 {
+    if sig.fill_count < 5 && sig.stroke_density < 0.010 {
         return None;
     }
 
-    let use_glyphs = sig.glyph_count >= 5;
+    let use_fill = sig.fill_count >= 5;
     let mut col_energy = vec![0u16; gw];
     for y in 1..(gh - 1) {
         let row_off = y * gw;
         for (x, energy) in col_energy.iter_mut().enumerate().take(gw - 1).skip(1) {
             let idx = row_off + x;
-            let hit = if use_glyphs {
-                u16::from(sig.glyph_mask[idx]) * 2 + u16::from(sig.stroke_mask[idx])
+            let hit = if use_fill {
+                u16::from(sig.fill_mask[idx]) * 2 + u16::from(sig.stroke_mask[idx])
             } else {
                 u16::from(sig.stroke_mask[idx])
             };
@@ -101,28 +101,28 @@ pub fn detect_subtitle_line(sig: &RoiSignature) -> Option<GridBBox> {
             let mut top_strokes = 0u32;
             let mut bot_strokes = 0u32;
             let mut core_strokes = 0u32;
-            let mut margin_glyphs = 0u32;
-            let mut core_glyphs = 0u32;
+            let mut margin_fill_cells = 0u32;
+            let mut core_fill_cells = 0u32;
 
             for y in 1..top_end {
                 let row = y * gw;
                 for x in gx_min..=gx_max {
                     top_strokes += u32::from(sig.stroke_mask[row + x]);
-                    margin_glyphs += u32::from(sig.glyph_mask[row + x]);
+                    margin_fill_cells += u32::from(sig.fill_mask[row + x]);
                 }
             }
             for y in bot_start..(gh - 1) {
                 let row = y * gw;
                 for x in gx_min..=gx_max {
                     bot_strokes += u32::from(sig.stroke_mask[row + x]);
-                    margin_glyphs += u32::from(sig.glyph_mask[row + x]);
+                    margin_fill_cells += u32::from(sig.fill_mask[row + x]);
                 }
             }
             for y in top_end..bot_start {
                 let row = y * gw;
                 for x in gx_min..=gx_max {
                     core_strokes += u32::from(sig.stroke_mask[row + x]);
-                    core_glyphs += u32::from(sig.glyph_mask[row + x]);
+                    core_fill_cells += u32::from(sig.fill_mask[row + x]);
                 }
             }
 
@@ -135,13 +135,13 @@ pub fn detect_subtitle_line(sig: &RoiSignature) -> Option<GridBBox> {
             let avg_margin_s_den = 0.5 * (top_s_den + bot_s_den);
             let core_s_den = (core_strokes as f32) / core_area;
 
-            let margin_g_den = (margin_glyphs as f32) / both_margin_area;
-            let core_g_den = (core_glyphs as f32) / core_area;
+            let margin_fill_density = (margin_fill_cells as f32) / both_margin_area;
+            let core_fill_density = (core_fill_cells as f32) / core_area;
 
             let bleeds_uniformly_top_to_bottom = top_s_den >= 0.25
                 && bot_s_den >= 0.25
                 && avg_margin_s_den >= core_s_den * 0.86
-                && core_g_den < margin_g_den * 1.35 + 0.02;
+                && core_fill_density < margin_fill_density * 1.35 + 0.02;
             if bleeds_uniformly_top_to_bottom {
                 return None;
             }

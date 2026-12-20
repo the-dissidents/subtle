@@ -298,6 +298,7 @@ pub fn run_vobsub_ocr(
                 height,
                 text: text.to_string(),
                 confidence: block.confidence,
+                impression: None,
             });
         }
         if rects.is_empty() {

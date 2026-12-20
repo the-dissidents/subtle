@@ -114,6 +114,26 @@ pub fn resolve_time_range(
     Ok((t_start, t_end_opt))
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OcrColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// Lightweight visual style metadata sampled from the original frame for a recognized line.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OcrImpression {
+    pub color: OcrColor,
+    pub outline_color: Option<OcrColor>,
+    /// Estimated text fill height normalized to the full frame height.
+    pub height: f64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -124,6 +144,7 @@ pub struct OcrRect {
     pub height: f64,
     pub text: String,
     pub confidence: f32,
+    pub impression: Option<OcrImpression>,
 }
 
 /// One raw tracked OCR subtitle cue returned by hard-sub or bitmap-subtitle pipelines.

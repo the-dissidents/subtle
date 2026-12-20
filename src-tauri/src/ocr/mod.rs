@@ -49,7 +49,9 @@ const OCR_UNAVAILABLE_MESSAGE: &str = "OCR is not available on Intel Macs";
 #[cfg(all(debug_assertions, not(all(target_os = "macos", target_arch = "x86_64"))))]
 pub use cli::try_run as run_debug_cli;
 pub use registry::OcrTaskRegistry;
-pub use types::{OcrAnchor, OcrCue, OcrEvent, OcrLanguageInfo, OcrRect, OcrTaskConfig};
+pub use types::{
+    OcrAnchor, OcrColor, OcrCue, OcrEvent, OcrImpression, OcrLanguageInfo, OcrRect, OcrTaskConfig,
+};
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 pub use types::{OcrRoi, OcrSourceConfig, resolve_time_range};
 

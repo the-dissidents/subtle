@@ -379,5 +379,13 @@ impl RoiExtractor {
         self.extract_subrect_into_rgb(decoded, px_roi, scale, 16, 16, high_contrast, out_rgb)
     }
 
-
+    /// Extracts a raw, unenhanced RGB crop of an exact frame rectangle for visual metadata sampling.
+    pub fn extract_rgb_unenhanced(
+        &mut self,
+        decoded: &ffmpeg::frame::Video,
+        px_rect: (u32, u32, u32, u32),
+        out_rgb: &mut image::RgbImage,
+    ) -> Result<(), String> {
+        self.extract_subrect_into_rgb(decoded, px_rect, 1, 0, 0, false, out_rgb)
+    }
 }

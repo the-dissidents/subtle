@@ -22,7 +22,7 @@ fn lines_to_grid_bbox_maps_recognized_line_geometry_to_tight_region() {
 }
 
 #[test]
-fn vobsub_autocrop_separates_bright_glyph_from_dark_outline_and_pads() {
+fn vobsub_autocrop_separates_bright_fill_from_dark_outline_and_pads() {
     let palette = [
         0x0000_0000u32,
         0xFF00_0000u32,
@@ -57,7 +57,7 @@ fn vobsub_autocrop_separates_bright_glyph_from_dark_outline_and_pads() {
         out.data[(out.height as usize / 2) * (out.width as usize) + (out.width as usize / 2)];
     assert!(
         center < 32,
-        "expected dark glyph ink at center, got {center}"
+        "expected dark subtitle ink at center, got {center}"
     );
 }
 
@@ -69,7 +69,7 @@ fn signature_keeps_static_outlined_subtitle_unified_under_background_motion() {
     // Simulate background lighting shift from dark (45) to mid-bright (125)
     frame2.resize_fill(320, 96, 125);
 
-    // Stamp identical outlined white subtitle glyphs (dark outline 16 + bright core 240) on both frames
+    // Stamp identical outlined white subtitle fills (dark outline 16 + bright core 240) on both frames
     for f in [&mut frame1, &mut frame2] {
         for y in 30..62 {
             for x in 60..260 {
@@ -89,16 +89,16 @@ fn signature_keeps_static_outlined_subtitle_unified_under_background_motion() {
 
     let diff = compare_signatures(&sig1, &sig2);
     assert!(
-        diff.dilated_glyph_iou >= 0.70,
-        "expected high glyph IoU under background shift, got {}",
-        diff.dilated_glyph_iou
+        diff.dilated_fill_iou >= 0.70,
+        "expected high fill IoU under background shift, got {}",
+        diff.dilated_fill_iou
     );
     assert!(diff.same_subtitle_shape());
     assert!(!diff.changed_enough(7.5, 0.016));
 }
 
 #[test]
-fn glyph_presence_ratio_detects_short_subtitle_disappearance_despite_busy_static_background() {
+fn fill_presence_ratio_detects_short_subtitle_disappearance_despite_busy_static_background() {
     let mut busy_bg = GrayBuffer::default();
     busy_bg.resize_fill(320, 96, 60);
     // Paint heavy static high-contrast background clutter on left & right sides of ROI
@@ -125,10 +125,10 @@ fn glyph_presence_ratio_detects_short_subtitle_disappearance_despite_busy_static
     compute_signature(&with_sub, &mut confirmed_sig);
     compute_signature(&busy_bg, &mut vanished_sig);
 
-    // Global glyph IoU is fooled by the huge static background clutter (> 0.70!),
+    // Global fill IoU is fooled by the huge static background clutter (> 0.70!),
     // proving why full-ROI comparison previously dragged subtitle duration!
     let global_diff = compare_signatures(&confirmed_sig, &vanished_sig);
-    assert!(global_diff.dilated_glyph_iou > 0.65);
+    assert!(global_diff.dilated_fill_iou > 0.65);
 
     // Local `GridBBox` around the subtitle region (320x96 ROI -> 160x48 signature grid).
     let bbox = GridBBox {
@@ -138,12 +138,12 @@ fn glyph_presence_ratio_detects_short_subtitle_disappearance_despite_busy_static
         gy1: 32,
     };
 
-    let same_presence = glyph_presence_ratio(&confirmed_sig, bbox, &confirmed_sig);
+    let same_presence = fill_presence_ratio(&confirmed_sig, bbox, &confirmed_sig);
     assert!(same_presence > 0.99);
-    let vanished_presence = glyph_presence_ratio(&confirmed_sig, bbox, &vanished_sig);
+    let vanished_presence = fill_presence_ratio(&confirmed_sig, bbox, &vanished_sig);
     assert!(
         vanished_presence < 0.20,
-        "expected sharp local glyph-presence drop when short subtitle vanished, got {vanished_presence}"
+        "expected sharp local fill-presence drop when short subtitle vanished, got {vanished_presence}"
     );
 }
 
