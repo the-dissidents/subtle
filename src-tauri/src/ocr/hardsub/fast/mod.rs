@@ -213,6 +213,8 @@ pub(super) fn run_anchor_fast_pipeline(
                 frame_time,
                 frame,
                 frame_size: (frame_w, frame_h),
+                anchors,
+                anchor_idx: a_idx,
                 window,
                 coarse_interval,
                 live_frame_dur,

@@ -5,7 +5,7 @@ use std::time::Instant;
 use tauri::ipc::Channel;
 
 use crate::ocr::{
-    OcrEvent, OcrRect,
+    OcrAnchor, OcrEvent, OcrRect,
     engine::OcrSession,
     preprocess::{
         GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
@@ -80,6 +80,8 @@ pub(super) struct TickContext<'a> {
     pub(super) frame_time: f64,
     pub(super) frame: &'a ffmpeg::frame::Video,
     pub(super) frame_size: (u32, u32),
+    pub(super) anchors: &'a [OcrAnchor],
+    pub(super) anchor_idx: usize,
     pub(super) window: ScanWindow,
     pub(super) coarse_interval: f64,
     pub(super) live_frame_dur: f64,
@@ -108,6 +110,8 @@ impl TickContext<'_> {
             self.frame_time,
             px_roi,
             self.frame_size,
+            self.anchors,
+            self.anchor_idx,
             curr_sig,
             self.high_contrast,
             self.confidence_threshold,

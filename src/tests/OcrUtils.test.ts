@@ -22,6 +22,7 @@ import {
     getBitmapSubtitleStreams,
     isBitmapSubtitleCodec,
     isOcrSupportedPlatform,
+    OCR_EXTRA_STYLE_NAME,
     ocrCuesToSubtitles,
     ocrRegionStyleName,
 } from '../lib/core/OcrUtils';
@@ -107,6 +108,30 @@ describe('OcrUtils', () => {
         expect(channelText(subs!, 0, ocrRegionStyleName(1))).toBe('Hello');
         expect(subs!.entries[0].start).toBeCloseTo(1.0, 3);
         expect(subs!.entries[0].end).toBeCloseTo(2.0, 3);
+    });
+
+    test('pairs bilingual lines when one track starts slightly later', () => {
+        const subs = ocrCuesToSubtitles([
+            cue(5.7, 8.7, [rect('大家知道', 0.454, 0.856, 0.091, 0.04)], 0),
+            cue(6.77, 8.7, [rect('Does anyoneknow', 0.448, 0.898, 0.102, 0.026)], 1),
+        ], 0.9, bilingualAnchors);
+        expect(subs!.entries).toHaveLength(1);
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('大家知道');
+        expect(channelText(subs!, 0, ocrRegionStyleName(1))).toBe('Does anyoneknow');
+        expect(subs!.entries[0].start).toBeCloseTo(5.7, 3);
+        expect(subs!.entries[0].end).toBeCloseTo(8.7, 3);
+    });
+
+    test('routes rects outside all anchor regions into EXTRA', () => {
+        const subs = ocrCuesToSubtitles([
+            cue(1.0, 2.0, [
+                rect('你好', 0.46, 0.855, 0.08, 0.040),
+                rect('* disclaimer', 0.01, 0.95, 0.50, 0.026),
+            ], 0),
+        ], 0.9, bilingualAnchors);
+        expect(subs!.styles.map((s) => s.name)).toContain(OCR_EXTRA_STYLE_NAME);
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('你好');
+        expect(channelText(subs!, 0, OCR_EXTRA_STYLE_NAME)).toBe('* disclaimer');
     });
 
     test('keeps a manual region in one style while filtering rects', () => {

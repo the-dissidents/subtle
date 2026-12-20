@@ -54,6 +54,8 @@ export function clampOcrRoi(roi: OcrRoi, minW = 0.05, minH = 0.04): OcrRoi {
     return { x, y, width, height };
 }
 
+export const OCR_EXTRA_STYLE_NAME = 'EXTRA';
+
 export function ocrRegionStyleName(track: number): string {
     return `REGION_${track + 1}`;
 }
@@ -90,11 +92,15 @@ function isValidRect(rect: OcrRect, minConfidence: number): boolean {
         && rect.confidence >= minConfidence;
 }
 
-function rectsText(rects: readonly OcrRect[]): string {
-    return rects
-        .map((rect) => rect.text.trim())
+function joinTexts(texts: readonly string[]): string {
+    return texts
+        .map((text) => text.trim())
         .filter((text) => text.length > 0)
         .join('\n');
+}
+
+function rectsText(rects: readonly OcrRect[]): string {
+    return joinTexts(rects.map((rect) => rect.text));
 }
 
 function mergeAndFilterTrack(
@@ -152,7 +158,7 @@ function combineTracks(cues: readonly OcrCue[], minConfidence: number): CueDraft
             const botDur = Math.max(bot.end - bot.start, 0.04);
             const minDur = Math.min(topDur, botDur);
             const maxDur = Math.max(topDur, botDur);
-            const tolerance = Math.max(0.65, maxDur * 0.30);
+            const tolerance = Math.max(0.65, maxDur * 0.40);
             if (
                 overlap >= minDur * 0.55
                 && Math.abs(top.start - bot.start) <= tolerance
@@ -198,6 +204,16 @@ function combineTracks(cues: readonly OcrCue[], minConfidence: number): CueDraft
     return clean;
 }
 
+function anchorIndexForRect(rect: OcrRect, anchors: readonly OcrAnchor[]): number {
+    const cx = rect.x + rect.width * 0.5;
+    const cy = rect.y + rect.height * 0.5;
+    return anchors.findIndex((anchor) =>
+        cx >= anchor.x
+        && cx <= anchor.x + anchor.width
+        && cy >= anchor.y
+        && cy <= anchor.y + anchor.height);
+}
+
 /**
  * Converts raw tracked OCR cues into `subtle`'s editable `Subtitles` model.
  * Each tracked font/anchor region is assigned a hard-coded `REGION_n` style channel; language/style
@@ -213,17 +229,31 @@ export function ocrCuesToSubtitles(
 
     const maxTrack = cues.reduce((max, cue) => Math.max(max, cue.track), 0);
     const regionCount = Math.max(1, anchors.length, maxTrack + 1);
+    const useAnchors = anchors.length > 0;
+    const hasExtra = useAnchors && merged.some((cue) =>
+        cue.rects.some((rect) => anchorIndexForRect(rect, anchors) < 0));
     const subs = new Subtitles();
-    const styles = Array.from({ length: regionCount }, (_, index) =>
+    const regionStyles = Array.from({ length: regionCount }, (_, index) =>
         SubtitleStyle.new(ocrRegionStyleName(index)));
-    subs.styles = styles;
+    const extraStyle = hasExtra ? SubtitleStyle.new(OCR_EXTRA_STYLE_NAME) : null;
+    subs.styles = extraStyle ? [...regionStyles, extraStyle] : regionStyles;
 
     for (const cue of merged) {
         const entry = new SubtitleEntry(cue.start, cue.end);
-        for (let track = 0; track < regionCount; track++) {
-            const rects = cue.rects.filter((rect) => rect.track === track);
-            const text = rectsText(rects);
-            if (text) entry.texts.set(styles[track]!, text);
+        const regionTexts = Array.from({ length: regionCount }, () => [] as string[]);
+        const extraTexts: string[] = [];
+        for (const rect of cue.rects) {
+            const region = useAnchors ? anchorIndexForRect(rect, anchors) : rect.track;
+            if (region >= 0 && region < regionCount) regionTexts[region].push(rect.text);
+            else if (extraStyle) extraTexts.push(rect.text);
+        }
+        for (let region = 0; region < regionCount; region++) {
+            const text = joinTexts(regionTexts[region]);
+            if (text) entry.texts.set(regionStyles[region]!, text);
+        }
+        if (extraStyle) {
+            const text = joinTexts(extraTexts);
+            if (text) entry.texts.set(extraStyle, text);
         }
         if (entry.texts.size > 0) subs.entries.push(entry);
     }
