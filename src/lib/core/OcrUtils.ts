@@ -91,15 +91,10 @@ function isValidRect(rect: OcrRect, minConfidence: number): boolean {
 }
 
 function rectsText(rects: readonly OcrRect[]): string {
-    const seen = new Set<string>();
-    const lines: string[] = [];
-    for (const rect of rects) {
-        const text = rect.text.trim();
-        if (!text || seen.has(text)) continue;
-        seen.add(text);
-        lines.push(text);
-    }
-    return lines.join('\n');
+    return rects
+        .map((rect) => rect.text.trim())
+        .filter((text) => text.length > 0)
+        .join('\n');
 }
 
 function mergeAndFilterTrack(

@@ -109,7 +109,7 @@ describe('OcrUtils', () => {
         expect(subs!.entries[0].end).toBeCloseTo(2.0, 3);
     });
 
-    test('keeps a manual region in one style while filtering and deduplicating rects', () => {
+    test('keeps a manual region in one style while filtering rects', () => {
         const subs = ocrCuesToSubtitles([
             cue(1.0, 1.2, [
                 rect(' hello ', 0.40, 0.855, 0.20, 0.040),
@@ -119,10 +119,11 @@ describe('OcrUtils', () => {
             cue(1.2, 2.0, [
                 rect('hello', 0.40, 0.855, 0.20, 0.040),
                 rect('PR', 0.49, 0.965, 0.02, 0.026),
+                rect('PR', 0.49, 0.965, 0.02, 0.026),
             ]),
         ], 0.6, manualAnchor);
         expect(subs!.entries).toHaveLength(1);
-        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('hello\nPR');
+        expect(channelText(subs!, 0, ocrRegionStyleName(0))).toBe('hello\nPR\nPR');
         expect(subs!.entries[0].start).toBeCloseTo(1.0, 3);
         expect(subs!.entries[0].end).toBeCloseTo(2.0, 3);
     });

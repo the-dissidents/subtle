@@ -280,11 +280,15 @@ export const PlaybackCommands = {
 
                 let entries;
                 if (Source.subs.entries.length == 0 && Source.subs.styles.length <= 1) {
+                    const defaultStyle = Source.subs.styles[0];
                     entries = SubtitleUtil.merge(Source.subs, subs, {
-                        style: { type: 'override', overrideStyle: Source.subs.styles[0] },
-                        selection: 'usedOnly',
+                        style: { type: 'keepAll' },
+                        selection: 'all',
                         position: { type: 'overwrite' },
                     });
+                    if (defaultStyle && !Source.subs.entries.some((entry) => entry.texts.has(defaultStyle))) {
+                        Source.subs.styles = Source.subs.styles.filter((style) => style !== defaultStyle);
+                    }
                 } else {
                     const options = await openDialog(
                         Dialog.importOptions, subs.migrated != 'text', subs);
