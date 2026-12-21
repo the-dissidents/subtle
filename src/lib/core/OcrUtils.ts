@@ -215,16 +215,53 @@ function anchorIndexForRect(rect: OcrRect, anchors: readonly OcrAnchor[]): numbe
         && cy <= anchor.y + anchor.height);
 }
 
+export type OcrRegionStyleAssignment =
+    | { type: 'use'; style: SubtitleStyle }
+    | { type: 'new'; name: string };
+
+function resolveRegionStyleAssignments(
+    anchors: readonly OcrAnchor[],
+    assignments: readonly OcrRegionStyleAssignment[],
+): { styles: (SubtitleStyle | undefined)[]; keys: number[] } | null {
+    if (assignments.length !== anchors.length) return null;
+    const newStyles = new Map<string, SubtitleStyle>();
+    const styleIds = new Map<SubtitleStyle, number>();
+    let nextStyleId = 1;
+    const styles = anchors.map((_, index) => {
+        const assignment = assignments[index]!;
+        if (assignment.type === 'use') return assignment.style;
+        const name = assignment.name.trim();
+        if (!name) return undefined;
+        let style = newStyles.get(name);
+        if (!style) {
+            style = SubtitleStyle.new(name);
+            newStyles.set(name, style);
+        }
+        return style;
+    });
+    const keys = styles.map((style) => {
+        if (!style) return -1;
+        let id = styleIds.get(style);
+        if (id === undefined) {
+            id = nextStyleId++;
+            styleIds.set(style, id);
+        }
+        return id;
+    });
+    return { styles, keys };
+}
+
 /**
  * Converts raw tracked OCR cues into `subtle`'s editable `Subtitles` model.
- * Lines are clustered by visual impression (color/size) and placement; main clusters become
- * `REGION_n` style channels, while background/out-of-anchor lines share a single `EXTRA` style.
- * Language/style mapping is intentionally deferred to the GUI.
+ * Lines are clustered by visual impression (color/size) and placement; main clusters map to
+ * user-assigned region styles (or `REGION_n` styles in legacy mode), while background /
+ * out-of-anchor lines share a single `EXTRA` style.
  */
 export function ocrCuesToSubtitles(
     cues: readonly OcrCue[],
     minConfidence: number,
     anchors: readonly OcrAnchor[] = [],
+    regionAssignments?: readonly OcrRegionStyleAssignment[],
 ): Subtitles | null {
     const merged = combineTracks(cues, minConfidence);
     if (merged.length === 0) return null;
@@ -243,35 +280,64 @@ export function ocrCuesToSubtitles(
             });
         }
     }
-    const assignment = clusterOcrLines(clusterLines);
-    const regionStyles = Array.from({ length: assignment.mainClusterCount }, (_, index) =>
-        SubtitleStyle.new(ocrRegionStyleName(index)));
-    const extraStyle = assignment.hasExtra ? SubtitleStyle.new(OCR_EXTRA_STYLE_NAME) : null;
-    const subs = new Subtitles();
-    subs.styles = extraStyle ? [...regionStyles, extraStyle] : regionStyles;
+    const resolved = regionAssignments
+        ? resolveRegionStyleAssignments(anchors, regionAssignments)
+        : null;
+    const assignment = clusterOcrLines(clusterLines, resolved?.keys);
+    const legacyStyles = resolved
+        ? []
+        : Array.from({ length: assignment.mainClusterCount }, (_, index) =>
+            SubtitleStyle.new(ocrRegionStyleName(index)));
 
-    const cueTexts = merged.map(() => ({
-        regions: Array.from({ length: assignment.mainClusterCount }, () => [] as string[]),
-        extra: [] as string[],
-    }));
+    const cueTexts = merged.map(() => new Map<SubtitleStyle, string[]>());
+    const usedStyles = new Set<SubtitleStyle>();
+    let extraStyle: SubtitleStyle | null = null;
+    const getExtraStyle = () => {
+        if (!extraStyle) extraStyle = SubtitleStyle.new(OCR_EXTRA_STYLE_NAME);
+        return extraStyle;
+    };
+
     for (let lineIndex = 0; lineIndex < clusterLines.length; lineIndex++) {
         const line = clusterLines[lineIndex]!;
-        const texts = cueTexts[line.cueIndex]!;
         const styleIndex = assignment.lineStyles[lineIndex]!;
-        if (styleIndex >= 0) texts.regions[styleIndex]!.push(line.rect.text);
-        else texts.extra.push(line.rect.text);
-    }
-    for (let cueIndex = 0; cueIndex < merged.length; cueIndex++) {
-        const cue = merged[cueIndex]!;
-        const texts = cueTexts[cueIndex]!;
-        const entry = new SubtitleEntry(cue.start, cue.end);
-        for (let region = 0; region < assignment.mainClusterCount; region++) {
-            const text = joinTexts(texts.regions[region]!);
-            if (text) entry.texts.set(regionStyles[region]!, text);
+        let style: SubtitleStyle | undefined;
+        if (styleIndex < 0) style = getExtraStyle();
+        else if (resolved) style = resolved.styles[line.regionIndex];
+        else style = legacyStyles[styleIndex];
+        if (!style) style = getExtraStyle();
+        let texts = cueTexts[line.cueIndex]!.get(style);
+        if (!texts) {
+            texts = [];
+            cueTexts[line.cueIndex]!.set(style, texts);
         }
-        if (extraStyle) {
-            const text = joinTexts(texts.extra);
-            if (text) entry.texts.set(extraStyle, text);
+        texts.push(line.rect.text);
+        usedStyles.add(style);
+    }
+
+    const styleOrder: SubtitleStyle[] = [];
+    const addStyle = (style: SubtitleStyle | undefined) => {
+        if (style && usedStyles.has(style) && !styleOrder.includes(style)) styleOrder.push(style);
+    };
+    if (resolved) {
+        for (const style of resolved.styles) addStyle(style);
+    } else {
+        for (const style of legacyStyles) addStyle(style);
+    }
+    addStyle(extraStyle ?? undefined);
+    for (const style of usedStyles) addStyle(style);
+
+    const subs = new Subtitles();
+    subs.styles = styleOrder;
+    for (let cueIndex = 0; cueIndex < merged.length; cueIndex++) {
+        const bucket = cueTexts[cueIndex]!;
+        if (bucket.size === 0) continue;
+        const cue = merged[cueIndex]!;
+        const entry = new SubtitleEntry(cue.start, cue.end);
+        for (const style of styleOrder) {
+            const texts = bucket.get(style);
+            if (!texts) continue;
+            const text = joinTexts(texts);
+            if (text) entry.texts.set(style, text);
         }
         if (entry.texts.size > 0) subs.entries.push(entry);
     }

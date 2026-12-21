@@ -10,7 +10,7 @@ use tauri::ipc::Channel;
 
 use crate::media::demux;
 use crate::ocr::{
-    OcrAnchor, OcrCue, OcrEvent, OcrRoi,
+    OcrAnchor, OcrCue, OcrEvent,
     engine::OcrSession,
     preprocess::{GrayBuffer, RoiSignature, compute_signature},
     resolve_time_range,
@@ -82,16 +82,13 @@ impl RoiSlot {
 
 
 /// Minimal hard-subtitle OCR entry point:
-/// - Optionally uses the existing keyframe anchor probe to find 1–2 subtitle bands.
-/// - If anchor probing is disabled or finds nothing, uses the selected ROI as one anchor.
+/// - Runs OCR using the user-provided / previously auto-detected regions (`anchors`).
 /// - Runs the shared anchor/frame-interest tracker, which calls full DBNet + recognition
-///   on the anchor ROI for each frame of interest.
+///   on each region for every frame of interest.
 #[allow(clippy::too_many_arguments)]
 pub fn run_hardsub_ocr(
     path: &Path,
     video_stream_index: i32,
-    roi: &OcrRoi,
-    auto_detect_roi: bool,
     preset_anchors: &[OcrAnchor],
     sample_fps: f64,
     high_contrast: bool,
@@ -103,6 +100,9 @@ pub fn run_hardsub_ocr(
     cancel_flag: &Arc<AtomicBool>,
     channel: &Channel<OcrEvent>,
 ) -> Result<Option<Vec<OcrCue>>, String> {
+    if preset_anchors.is_empty() {
+        return Err("没有可用的识别区域".to_string());
+    }
     let total_duration = demux::Demuxer::open(path)
         .map(|d| d.duration().0.max(0.0))
         .map_err(|e| format!("无法打开媒体文件：{e}"))?;
@@ -110,12 +110,11 @@ pub fn run_hardsub_ocr(
     let window = ScanWindow { t_start, t_end };
     let task_start = Instant::now();
     info!(
-        "hardsub: starting OCR path={} video_stream={} range={:.2}..{} auto_anchor={} preset_anchors={} sample_fps={:.2} high_contrast={} lang={} similarity={:.2} confidence={:.2}",
+        "hardsub: starting OCR path={} video_stream={} range={:.2}..{} regions={} sample_fps={:.2} high_contrast={} lang={} similarity={:.2} confidence={:.2}",
         path.display(),
         video_stream_index,
         t_start,
         t_end.map_or_else(|| "end".to_string(), |end| format!("{end:.2}")),
-        auto_detect_roi,
         preset_anchors.len(),
         sample_fps,
         high_contrast,
@@ -128,40 +127,9 @@ pub fn run_hardsub_ocr(
         let _ = channel.send(OcrEvent::Notice { message: msg });
     })?;
 
-    let mut anchors = if auto_detect_roi {
-        if preset_anchors.is_empty() {
-            let _ = channel.send(OcrEvent::Notice {
-                message: "正在抽帧自动探测字幕行范围…".to_string(),
-            });
-            probe_subtitle_anchors(
-                path,
-                video_stream_index,
-                start_time,
-                end_time,
-                &mut ocr_session,
-                cancel_flag,
-                Some(channel),
-            )?
-        } else {
-            preset_anchors.to_vec()
-        }
-    } else {
-        Vec::new()
-    };
-
+    let anchors = preset_anchors.to_vec();
     if cancel_flag.load(Ordering::Relaxed) {
         return Ok(None);
-    }
-
-    if anchors.is_empty() {
-        info!("hardsub: using the selected ROI as the single anchor");
-        anchors.push(OcrAnchor {
-            x: roi.x,
-            y: roi.y,
-            width: roi.width,
-            height: roi.height,
-            hit_count: 0,
-        });
     }
 
     info!(

@@ -28,6 +28,7 @@ import {
     ocrRegionStyleName,
 } from '../lib/core/OcrUtils';
 import { RichText } from '../lib/core/RichText';
+import { SubtitleStyle } from '../lib/core/Subtitles.svelte';
 
 describe('OcrUtils', () => {
     test('detects VobSub and bitmap subtitle streams while excluding soft text tracks', () => {
@@ -211,6 +212,58 @@ describe('OcrUtils', () => {
         expect(channelText(subs!, 10, OCR_EXTRA_STYLE_NAME)).toBe('red');
         expect(channelText(subs!, 11, OCR_EXTRA_STYLE_NAME)).toBe('blue');
         expect(channelText(subs!, 12, OCR_EXTRA_STYLE_NAME)).toBe('corner');
+    });
+
+    test('maps regions to an existing style and a newly created style', () => {
+        const white = impression(254, 254, 254);
+        const existing = SubtitleStyle.new('Existing');
+        const subs = ocrCuesToSubtitles([
+            cue(1.0, 2.0, [rect('你好', 0.46, 0.855, 0.08, 0.043, 0.99, white)], 0),
+            cue(1.0, 2.0, [rect('Hello', 0.48, 0.899, 0.04, 0.031, 0.99, white)], 1),
+        ], 0.9, bilingualAnchors, [
+            { type: 'use', style: existing },
+            { type: 'new', name: 'NewStyle' },
+        ]);
+        expect(subs!.styles).toContain(existing);
+        expect(subs!.styles.map((style) => style.name)).toEqual(['Existing', 'NewStyle']);
+        expect(channelText(subs!, 0, 'Existing')).toBe('你好');
+        expect(channelText(subs!, 0, 'NewStyle')).toBe('Hello');
+    });
+
+    test('merges regions that create the same new style name', () => {
+        const white = impression(254, 254, 254);
+        const subs = ocrCuesToSubtitles([
+            cue(1.0, 2.0, [rect('第一行', 0.40, 0.855, 0.20, 0.042, 0.99, white)], 0),
+            cue(1.0, 2.0, [rect('second line', 0.40, 0.899, 0.20, 0.042, 0.99, white)], 1),
+        ], 0.9, bilingualAnchors, [
+            { type: 'new', name: 'Shared' },
+            { type: 'new', name: 'Shared' },
+        ]);
+        expect(subs!.styles.map((style) => style.name)).toEqual(['Shared']);
+        expect(subs!.entries).toHaveLength(1);
+        expect(channelText(subs!, 0, 'Shared')).toBe('第一行\nsecond line');
+    });
+
+    test('routes background clusters to EXTRA when regions use explicit style mappings', () => {
+        const white = impression(254, 254, 254);
+        const red = impression(220, 40, 40);
+        const cues: OcrCue[] = [];
+        for (let i = 0; i < 10; i++) {
+            cues.push(cue(i + 1, i + 1.8, [
+                rect(`main ${i}`, 0.40, 0.855, 0.20, 0.043, 0.99, white),
+            ], 0));
+        }
+        cues.push(cue(20, 21, [rect('red background', 0.40, 0.855, 0.20, 0.043, 0.99, red)], 0));
+        const subs = ocrCuesToSubtitles(cues, 0.9, bilingualAnchors, [
+            { type: 'new', name: 'Main' },
+            { type: 'new', name: 'Unused' },
+        ]);
+        expect(subs!.styles.map((style) => style.name)).toEqual([
+            'Main',
+            OCR_EXTRA_STYLE_NAME,
+        ]);
+        expect(channelText(subs!, 0, 'Main')).toBe('main 0');
+        expect(channelText(subs!, 10, OCR_EXTRA_STYLE_NAME)).toBe('red background');
     });
 
     test('keeps a manual region in one style while filtering rects', () => {

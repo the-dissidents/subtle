@@ -153,8 +153,8 @@ pub fn ocr_start_task(
         config.end_time,
         match &config.source {
             OcrSourceConfig::VobSub { subtitle_stream_index } => format!("vobsub[{subtitle_stream_index}]"),
-            OcrSourceConfig::HardSub { auto_detect_roi, anchors, .. } => {
-                format!("hardsub(auto_anchor={auto_detect_roi}, preset_anchors={})", anchors.len())
+            OcrSourceConfig::HardSub { anchors, .. } => {
+                format!("hardsub(regions={})", anchors.len())
             }
         }
     );
@@ -196,16 +196,12 @@ pub fn ocr_start_task(
                 ),
                 OcrSourceConfig::HardSub {
                     video_stream_index,
-                    roi,
                     sample_fps,
                     high_contrast,
-                    auto_detect_roi,
                     anchors,
                 } => hardsub::run_hardsub_ocr(
                     media_path,
                     *video_stream_index,
-                    roi,
-                    *auto_detect_roi,
                     anchors,
                     *sample_fps,
                     *high_contrast,

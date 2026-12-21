@@ -513,12 +513,44 @@ fn run(opts: Options) -> Result<(), String> {
         Ok(())
     });
 
+    let anchors = if !opts.anchors.is_empty() {
+        opts.anchors.clone()
+    } else if opts.auto_detect_roi {
+        let mut session = crate::ocr::engine::OcrSession::create(&opts.language, |_| {})?;
+        let probed = hardsub::probe_subtitle_anchors(
+            &opts.path,
+            -1,
+            opts.start_time,
+            opts.end_time,
+            &mut session,
+            &cancel,
+            None,
+        )?;
+        if probed.is_empty() {
+            vec![OcrAnchor {
+                x: opts.roi.x,
+                y: opts.roi.y,
+                width: opts.roi.width,
+                height: opts.roi.height,
+                hit_count: 0,
+            }]
+        } else {
+            probed
+        }
+    } else {
+        vec![OcrAnchor {
+            x: opts.roi.x,
+            y: opts.roi.y,
+            width: opts.roi.width,
+            height: opts.roi.height,
+            hit_count: 0,
+        }]
+    };
+
     let result = hardsub::run_hardsub_ocr(
         &opts.path,
         -1,
-        &opts.roi,
-        opts.auto_detect_roi,
-        &opts.anchors,
+        &anchors,
         opts.sample_fps,
         opts.high_contrast,
         &opts.language,

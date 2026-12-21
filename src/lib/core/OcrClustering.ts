@@ -204,7 +204,10 @@ function clustersCanMerge(a: ClusterSummary, b: ClusterSummary): boolean {
     return intersection >= 1 && intersection >= minSupport * CROSS_REGION_COOCCURRENCE;
 }
 
-export function clusterOcrLines(lines: readonly OcrClusterLine[]): OcrClusterResult {
+export function clusterOcrLines(
+    lines: readonly OcrClusterLine[],
+    regionStyleKeys?: readonly number[],
+): OcrClusterResult {
     const lineStyles = new Array<number>(lines.length).fill(-1);
     const features = lines.map((line, index) => buildFeature(line, index));
 
@@ -255,7 +258,10 @@ export function clusterOcrLines(lines: readonly OcrClusterLine[]): OcrClusterRes
     const summaries = baseClusters.map((cluster) => summarizeCluster(cluster, features));
     for (let i = 0; i < baseClusters.length; i++) {
         for (let j = i + 1; j < baseClusters.length; j++) {
-            if (baseClusters[i]!.region === baseClusters[j]!.region) continue;
+            const regionA = baseClusters[i]!.region;
+            const regionB = baseClusters[j]!.region;
+            if (regionA === regionB) continue;
+            if (regionStyleKeys && regionStyleKeys[regionA] !== regionStyleKeys[regionB]) continue;
             if (clustersCanMerge(summaries[i]!, summaries[j]!)) union(i, j);
         }
     }

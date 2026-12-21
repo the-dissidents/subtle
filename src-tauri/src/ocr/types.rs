@@ -23,10 +23,6 @@ pub struct OcrAnchor {
     pub hit_count: usize,
 }
 
-fn default_true() -> bool {
-    true
-}
-
 fn default_confidence_threshold() -> f32 {
     0.9
 }
@@ -47,11 +43,9 @@ pub enum OcrSourceConfig {
     #[serde(rename_all = "camelCase")]
     HardSub {
         video_stream_index: i32,
-        roi: OcrRoi,
         sample_fps: f64,
         high_contrast: bool,
-        #[serde(default = "default_true")]
-        auto_detect_roi: bool,
+        /// User-defined / auto-detected recognition regions (tracked independently).
         #[serde(default)]
         anchors: Vec<OcrAnchor>,
     },
