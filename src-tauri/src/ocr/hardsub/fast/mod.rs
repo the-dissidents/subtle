@@ -187,10 +187,11 @@ pub(super) fn run_anchor_fast_pipeline(
 
         for tr in &mut trackers {
             if tr.ring_len == RING_CAP {
-                let mut keep = 0usize;
-                for src_i in (1..RING_CAP).step_by(2) {
-                    tr.ring.swap(keep, src_i);
-                    keep += 1;
+                // Keep the newest half so long idle stretches cannot stretch the ring window
+                // across seconds of stale background motion.
+                let keep = RING_CAP / 2;
+                for dst in 0..keep {
+                    tr.ring.swap(dst, RING_CAP - keep + dst);
                 }
                 tr.ring_len = keep;
             }

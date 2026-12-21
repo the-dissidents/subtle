@@ -7,7 +7,7 @@ const HEIGHT_CROSS_MAX_RATIO = 1.30;
 const LOG_HEIGHT_BASE_TOLERANCE = Math.log(HEIGHT_BASE_MAX_RATIO);
 const X_TOLERANCE = 0.12;
 const CROSS_REGION_COOCCURRENCE = 0.5;
-const MAIN_SUPPORT_RATIO = 0.15;
+const MAIN_SUPPORT_RATIO = 0.25;
 
 type Lab = [number, number, number];
 

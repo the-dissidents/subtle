@@ -71,7 +71,12 @@ pub(super) fn estimate_onset_progress(
         if active_cells >= 6 && full_sq > 0 && dot > 0 && cand_bbox_sq > 0 {
             let denom_corr = ((full_sq as f64) * (cand_bbox_sq as f64)).sqrt();
             let cosine_corr = (dot as f64) / denom_corr.max(1.0);
-            if cosine_corr >= 0.45 {
+            let template_match = estimate_template_match(full_sig, bbox, candidate);
+            let matches_subtitle_shape = template_match.is_some_and(|est| {
+                est.correlation >= ONSET_MIN_TEMPLATE_CORRELATION
+                    && est.opacity >= ONSET_MIN_TEMPLATE_OPACITY
+            });
+            if cosine_corr >= 0.45 && matches_subtitle_shape {
                 luma_alpha = ((dot as f64) / (full_sq as f64)).clamp(0.0, 1.0) as f32;
             }
         }
@@ -125,6 +130,11 @@ pub(super) fn find_onset_slot(
     lo
 }
 
+/// Gate for the idle luminance projection: the candidate frame must still correlate with
+/// the confirmed subtitle's high-pass fill texture, otherwise moving backgrounds can project
+/// onto the subtitle delta and steal an earlier false onset.
+const ONSET_MIN_TEMPLATE_CORRELATION: f32 = 0.25;
+const ONSET_MIN_TEMPLATE_OPACITY: f32 = 0.04;
 /// Low progress threshold for locating the first faint frame of a fade-in.
 const ONSET_CUT_RATIO: f32 = 0.08;
 const ONSET_CUT_MIN: f32 = 0.05;
@@ -234,7 +244,10 @@ pub(super) fn locate_onset_time(
     let raw_t1 = slots[split_idx].time;
     let eff_fd = frame_dur.clamp(0.008, 0.085);
 
-    let has_valid_t0 = split_idx > 0 || (last_idle_time.is_finite() && last_idle_time < raw_t1);
+    let has_valid_t0 = split_idx > 0
+        || (last_idle_time.is_finite()
+            && last_idle_time < raw_t1
+            && raw_t1 - last_idle_time <= eff_fd * 4.0);
     let t0 = if split_idx > 0 {
         slots[split_idx - 1].time
     } else if has_valid_t0 {

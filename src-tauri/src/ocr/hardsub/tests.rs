@@ -66,6 +66,48 @@ fn onset_and_end_pinpoint_frames_on_textured_background() {
 }
 
 #[test]
+fn background_brightness_shift_does_not_count_as_subtitle_onset_progress() {
+    let grid_w = 16u32;
+    let grid_h = 8u32;
+    let len = (grid_w * grid_h) as usize;
+    let bbox = GridBBox {
+        gx0: 2,
+        gy0: 2,
+        gx1: 14,
+        gy1: 6,
+    };
+    let make_sig = |inside: u8, fill: u8| {
+        let mut sig = RoiSignature {
+            grid_w,
+            grid_h,
+            luma: vec![40; len],
+            fill_mask: vec![0; len],
+            stroke_mask: vec![0; len],
+            ..RoiSignature::default()
+        };
+        for y in bbox.gy0..bbox.gy1 {
+            for x in bbox.gx0..bbox.gx1 {
+                let idx = (y * grid_w + x) as usize;
+                sig.luma[idx] = inside;
+                sig.fill_mask[idx] = fill;
+            }
+        }
+        sig
+    };
+    let idle = make_sig(40, 0);
+    let full = make_sig(200, 1);
+    // Uniform brightness lift over the subtitle bbox: projects positively onto the subtitle
+    // delta, but has no subtitle-shaped high-pass structure.
+    let shifted_background = make_sig(140, 1);
+    let progress = estimate_onset_progress(&idle, &full, bbox, &shifted_background)
+        .unwrap_or(0.0);
+    assert!(
+        progress < 0.05,
+        "flat background brightening must not look like subtitle fade progress, got {progress}"
+    );
+}
+
+#[test]
 fn onset_delay_compensation_eliminates_sampling_and_fade_lag_without_leaking_to_empty_frame() {
     fn make_moving_bg_fade_slot(time: f64, phase: usize, alpha: f32) -> RoiSlot {
         let mut gray = GrayBuffer::default();

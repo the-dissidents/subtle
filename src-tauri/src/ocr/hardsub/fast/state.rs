@@ -338,8 +338,8 @@ fn handle_idle(
     let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
     let Some(recognized) = recognized else {
         // Background motion/texture can trigger the cheap line trim before a readable subtitle
-        // exists. Keep the idle anchor and ring intact so a real fading cue can still be located
-        // from the full ring history when OCR succeeds on a later coarse tick.
+        // exists. Keep the idle anchor and bounded ring intact so a real fading cue can still be
+        // located from the ring history when OCR succeeds on a later coarse tick.
         return Ok(());
     };
     let active_bbox = recognized.bbox;
