@@ -29,6 +29,13 @@ import {
 } from '../lib/core/OcrUtils';
 import { RichText } from '../lib/core/RichText';
 import { SubtitleStyle } from '../lib/core/Subtitles.svelte';
+import {
+    createRegion,
+    nextRegionStyleName,
+    regionAnchors,
+    regionStyleError,
+    replaceRegionsFromAnchors,
+} from '../lib/dialog/OcrDialog/regions';
 
 describe('OcrUtils', () => {
     test('detects VobSub and bitmap subtitle streams while excluding soft text tracks', () => {
@@ -307,4 +314,45 @@ describe('OcrUtils', () => {
         expect(channelText(subs!, 1, ocrRegionStyleName(0))).toBe('On the American side.');
     });
 
+});
+
+describe('OcrDialog regions', () => {
+    const styleList = [SubtitleStyle.new('default')];
+    const anchor = (x: number, y: number, width: number, height: number): OcrAnchor => ({
+        x, y, width, height, hitCount: 4,
+    });
+
+    test('assigns sequential REGION style names without skipping', () => {
+        const first = createRegion(DEFAULT_OCR_ROI, 0, [], styleList);
+        expect(first.styleName).toBe('REGION_1');
+        const second = createRegion(DEFAULT_OCR_ROI, 0, [first], styleList);
+        expect(second.styleName).toBe('REGION_2');
+        expect(nextRegionStyleName([first, second], styleList)).toBe('REGION_3');
+    });
+
+    test('auto-detected regions preserve mappings and fill the next region name', () => {
+        const previous = [createRegion(DEFAULT_OCR_ROI, 0, [], styleList)];
+        const next = replaceRegionsFromAnchors(
+            previous,
+            [anchor(0.1, 0.8, 0.8, 0.06), anchor(0.1, 0.87, 0.8, 0.05)],
+            styleList,
+        );
+        expect(next.map((region) => region.styleName)).toEqual(['REGION_1', 'REGION_2']);
+        const targets = regionAnchors(next);
+        expect(targets).toHaveLength(2);
+        expect(targets[1]).toMatchObject({ x: 0.1, y: 0.87, width: 0.8, height: 0.05, hitCount: 4 });
+    });
+
+    test('validates new style names', () => {
+        const region = createRegion(DEFAULT_OCR_ROI, 0, [], styleList);
+        expect(regionStyleError(region, ['default'])).toBeNull();
+        region.styleName = '  ';
+        expect(regionStyleError(region, ['default'])).toBe('empty');
+        region.styleName = OCR_EXTRA_STYLE_NAME;
+        expect(regionStyleError(region, ['default'])).toBe('reserved');
+        region.styleName = 'default';
+        expect(regionStyleError(region, ['default'])).toBe('duplicate');
+        region.styleMode = 'use';
+        expect(regionStyleError(region, ['default'])).toBeNull();
+    });
 });

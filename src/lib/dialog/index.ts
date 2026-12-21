@@ -48,6 +48,6 @@ export const Dialog = {
         return (async () => (await import('./WordCountDialog.svelte')).default)();
     },
     get ocr() {
-        return (async () => (await import('./OcrDialog.svelte')).default)();
+        return (async () => (await import('./OcrDialog/OcrDialog.svelte')).default)();
     },
 }
