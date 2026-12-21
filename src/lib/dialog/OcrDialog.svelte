@@ -83,16 +83,14 @@ type OcrRegionState = {
 
 let nextRegionId = 1;
 
-function defaultRegionStyleName(existing: readonly OcrRegionState[], index: number): string {
+function nextRegionStyleName(existing: readonly OcrRegionState[]): string {
   const names = new Set(Source.subs.styles.map((style) => style.name));
   for (const region of existing) {
     if (region.styleMode === 'new' && region.styleName.trim()) names.add(region.styleName.trim());
   }
-  const base = `REGION_${index + 1}`;
-  if (!names.has(base)) return base;
-  let suffix = 1;
-  while (names.has(`${base}_${suffix}`)) suffix += 1;
-  return `${base}_${suffix}`;
+  let index = 1;
+  while (names.has(`REGION_${index}`)) index += 1;
+  return `REGION_${index}`;
 }
 
 function createRegion(
@@ -110,7 +108,7 @@ function createRegion(
     hitCount,
     styleMode: 'new',
     style: Source.subs.styles[0],
-    styleName: defaultRegionStyleName(existing, existing.length),
+    styleName: nextRegionStyleName(existing),
   };
 }
 
@@ -1250,13 +1248,11 @@ onMount(async () => {
       <span>
         {$_('ocrdialog.current-timestamp')}：<code>{Basic.formatTimestamp(progressTimestamp)}</code>
       </span>
-      <span>
-        {#if isProbingAnchors}
+      {#if isProbingAnchors}
+        <span>
           {$_('ocrdialog.probed-frames')}：<strong>{recognizedCount}</strong>
-        {:else}
-          {$_('ocrdialog.recognized-count')}：<strong>{recognizedCount}</strong>
-        {/if}
-      </span>
+        </span>
+      {/if}
       {#if progressSpeedUp > 0.05}
         <span>
           {$_('ocrdialog.speedup')}：<strong>{progressSpeedUp.toFixed(1)}x</strong>
