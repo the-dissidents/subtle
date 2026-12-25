@@ -5,8 +5,8 @@ use std::time::Instant;
 use log::{debug, info};
 
 use subtle_ocr_core::{
-    Detector, DetectorConfig, ModelPaths, Provider, Recognizer, RecognizerConfig, SessionOptions,
-    ensure_models, missing_model_count,
+    Detector, DetectorConfig, ModelPaths, Provider, RecognizedLine, Recognizer, RecognizerConfig,
+    SessionOptions, ensure_models, missing_model_count,
 };
 
 use crate::ocr::preprocess::GrayBuffer;
@@ -199,11 +199,24 @@ impl OcrSession {
         Ok(out)
     }
 
+    #[allow(dead_code)]
     pub fn recognize_gray(
         &mut self,
         buf: &GrayBuffer,
         cancel_flag: &AtomicBool,
     ) -> Result<OcrFrameOutput, String> {
+        self.recognize_gray_with_debug(buf, cancel_flag, |_, _, _| {})
+    }
+
+    pub fn recognize_gray_with_debug<F>(
+        &mut self,
+        buf: &GrayBuffer,
+        cancel_flag: &AtomicBool,
+        on_debug: F,
+    ) -> Result<OcrFrameOutput, String>
+    where
+        F: FnOnce(&[image::RgbImage], &[OcrLineBox], &[RecognizedLine]),
+    {
         if buf.is_empty() {
             return Ok(OcrFrameOutput::default());
         }
@@ -218,7 +231,7 @@ impl OcrSession {
             raw_rgb[base + 2] = g;
         }
         let img = std::mem::replace(&mut self.rgb_scratch, image::RgbImage::new(1, 1));
-        let res = self.recognize_rgb(&img, cancel_flag);
+        let res = self.recognize_rgb_with_debug(&img, cancel_flag, on_debug);
         self.rgb_scratch = img;
         res
     }
@@ -226,11 +239,24 @@ impl OcrSession {
     /// Minimal full OCR for one image: run DBNet detection, crop detected boxes,
     /// run the recognition model on each crop, and return trimmed text lines.
     /// No heuristic filters, token cleanup, row grouping, or verification passes.
+    #[allow(dead_code)]
     pub fn recognize_rgb(
         &mut self,
         img: &image::RgbImage,
         cancel_flag: &AtomicBool,
     ) -> Result<OcrFrameOutput, String> {
+        self.recognize_rgb_with_debug(img, cancel_flag, |_, _, _| {})
+    }
+
+    pub fn recognize_rgb_with_debug<F>(
+        &mut self,
+        img: &image::RgbImage,
+        cancel_flag: &AtomicBool,
+        on_debug: F,
+    ) -> Result<OcrFrameOutput, String>
+    where
+        F: FnOnce(&[image::RgbImage], &[OcrLineBox], &[RecognizedLine]),
+    {
         if img.width() == 0 || img.height() == 0 || cancel_flag.load(Ordering::Relaxed) {
             return Ok(OcrFrameOutput::default());
         }
@@ -262,6 +288,7 @@ impl OcrSession {
             rec.recognize(&crops)
                 .map_err(|e| format!("ONNX OCR 识别执行失败：{e}"))?
         };
+        on_debug(&crops, &boxes, &recognized);
 
         let mut blocks = Vec::new();
         for (line_box, rec) in boxes.into_iter().zip(recognized) {

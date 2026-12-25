@@ -11,7 +11,7 @@ use std::time::Instant;
 use log::{LevelFilter, Log, Metadata, Record};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-use crate::ocr::{OcrAnchor, OcrCue, OcrEvent, OcrRoi, hardsub};
+use crate::ocr::{OcrAnchor, OcrCue, OcrEvent, OcrRoi, OcrTaskState, hardsub};
 
 struct CliLogger;
 
@@ -541,6 +541,7 @@ fn run(opts: Options) -> Result<(), String> {
         }]
     };
 
+    let task_state = Arc::new(OcrTaskState::new());
     let result = hardsub::run_hardsub_ocr(
         &opts.path,
         -1,
@@ -551,7 +552,7 @@ fn run(opts: Options) -> Result<(), String> {
         opts.confidence_threshold,
         opts.start_time,
         opts.end_time,
-        &cancel,
+        &task_state,
         &channel,
     )?;
 

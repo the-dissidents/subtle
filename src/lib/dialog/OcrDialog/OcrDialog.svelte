@@ -19,6 +19,7 @@ import {
   DEFAULT_OCR_ROI,
   getBitmapSubtitleStreams,
 } from '$lib/core/OcrUtils';
+import OcrDebugCropView from './OcrDebugCropView.svelte';
 import OcrProgressPanel from './OcrProgressPanel.svelte';
 import OcrRegionsSection from './OcrRegionsSection.svelte';
 import OcrSettingsSection from './OcrSettingsSection.svelte';
@@ -408,9 +409,13 @@ onMount(async () => {
     noticeMessage={task.noticeMessage}
     errorMessage={task.errorMessage}
     isRunning={task.isRunning}
+    isPaused={task.isPaused}
     isCancelling={task.isCancelling}
     {startDisabled}
     onStart={() => void startOcr()}
     onCancel={() => void task.cancel()}
+    onTogglePause={() => void task.togglePause()}
   />
+
+  <OcrDebugCropView activeTaskId={task.activeTaskId} />
 </DialogBase>

@@ -1,8 +1,5 @@
 use std::path::Path;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ffmpeg::codec::{self, subtitle};
@@ -13,9 +10,12 @@ use tauri::ipc::Channel;
 use crate::media::{demux, units};
 
 use super::{
-    OcrCue, OcrEvent, OcrRect,
+    OcrCue, OcrDebugRecognizedLine, OcrDebugRecognizerCrops, OcrEvent, OcrRect, OcrTaskState,
     engine::OcrSession,
-    preprocess::{GrayBuffer, RawBitmapRect, prepare_bitmap_rects},
+    preprocess::{
+        GrayBuffer, RawBitmapRect, debug_crop_from_gray, debug_rgba_from_rgb,
+        prepare_bitmap_rects,
+    },
     resolve_time_range,
 };
 
@@ -42,7 +42,7 @@ pub fn run_vobsub_ocr(
     confidence_threshold: f32,
     start_time: Option<f64>,
     end_time: Option<f64>,
-    cancel_flag: &Arc<AtomicBool>,
+    task_state: &Arc<OcrTaskState>,
     channel: &Channel<OcrEvent>,
 ) -> Result<Option<Vec<OcrCue>>, String> {
     let mut demuxer = demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
@@ -105,7 +105,7 @@ pub fn run_vobsub_ocr(
     let mut last_report = Instant::now();
 
     while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
-        if cancel_flag.load(Ordering::Relaxed) {
+        if !task_state.wait_if_paused() {
             break;
         }
 
@@ -272,11 +272,39 @@ pub fn run_vobsub_ocr(
             continue;
         }
 
-        if cancel_flag.load(Ordering::Relaxed) {
+        if task_state.is_cancelled() {
             break;
         }
 
-        let ocr_out = ocr_session.recognize_gray(&prepared_buf, cancel_flag)?;
+        task_state.set_debug_crop(debug_crop_from_gray(&prepared_buf, start_sec, 0));
+        let ocr_out = ocr_session.recognize_gray_with_debug(
+            &prepared_buf,
+            task_state.cancel_flag(),
+            |crops, _boxes, recognized| {
+                let lines = crops
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, crop)| {
+                        let (width, height, rgba) = debug_rgba_from_rgb(crop, None);
+                        let rec = recognized.get(idx);
+                        OcrDebugRecognizedLine {
+                            width,
+                            height,
+                            rgba,
+                            text: rec
+                                .map(|r| r.text.trim().to_string())
+                                .unwrap_or_default(),
+                            confidence: rec.map_or(0.0, |r| r.score.clamp(0.01, 0.999)),
+                        }
+                    })
+                    .collect();
+                task_state.set_debug_recognizer_crops(OcrDebugRecognizerCrops {
+                    time: start_sec,
+                    anchor_idx: 0,
+                    lines,
+                });
+            },
+        )?;
         let image_w = f64::from(prepared_buf.width.max(1));
         let image_h = f64::from(prepared_buf.height.max(1));
         let mut rects = Vec::new();

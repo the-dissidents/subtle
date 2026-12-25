@@ -1,12 +1,15 @@
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use tauri::ipc::Channel;
 
 use crate::ocr::{
-    OcrAnchor, OcrEvent, OcrImpression, OcrRect,
+    OcrAnchor, OcrDebugRecognizedLine, OcrDebugRecognizerCrops, OcrEvent, OcrImpression, OcrRect,
+    OcrTaskState,
     engine::{OcrFrameOutput, OcrLineBox, OcrSession},
-    preprocess::{GridBBox, RoiExtractor, RoiSignature, extract_impression, lines_to_grid_bbox},
+    preprocess::{
+        GridBBox, RoiExtractor, RoiSignature, debug_crop_from_rgb, debug_rgba_from_rgb,
+        extract_impression, lines_to_grid_bbox,
+    },
 };
 
 #[derive(Clone)]
@@ -226,7 +229,7 @@ pub(super) fn recognize_frame_roi(
     confidence_threshold: f32,
     rgb_buf: &mut image::RgbImage,
     impression_rgb_buf: &mut image::RgbImage,
-    cancel_flag: &AtomicBool,
+    task_state: &OcrTaskState,
     ocr_cache: &mut Option<CachedOcrOutput>,
 ) -> Result<FrameOcrResult, String> {
     const OCR_BLOCK_CONFIDENCE_FLOOR: f32 = 0.5;
@@ -245,7 +248,35 @@ pub(super) fn recognize_frame_roi(
         (cached.out.clone(), cached.ocr_size)
     } else {
         roi_extractor.extract_rgb_for_ocr(frame, ocr_px_roi, high_contrast, rgb_buf)?;
-        let out = ocr_session.recognize_rgb(rgb_buf, cancel_flag)?;
+        task_state.set_debug_crop(debug_crop_from_rgb(rgb_buf, frame_time, anchor_idx));
+        let out = ocr_session.recognize_rgb_with_debug(
+            rgb_buf,
+            task_state.cancel_flag(),
+            |crops, _boxes, recognized| {
+                let lines = crops
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, crop)| {
+                        let (width, height, rgba) = debug_rgba_from_rgb(crop, None);
+                        let rec = recognized.get(idx);
+                        OcrDebugRecognizedLine {
+                            width,
+                            height,
+                            rgba,
+                            text: rec
+                                .map(|r| r.text.trim().to_string())
+                                .unwrap_or_default(),
+                            confidence: rec.map_or(0.0, |r| r.score.clamp(0.01, 0.999)),
+                        }
+                    })
+                    .collect();
+                task_state.set_debug_recognizer_crops(OcrDebugRecognizerCrops {
+                    time: frame_time,
+                    anchor_idx,
+                    lines,
+                });
+            },
+        )?;
         let ocr_size = (rgb_buf.width(), rgb_buf.height());
         *ocr_cache = Some(CachedOcrOutput {
             frame_time_bits: time_bits,

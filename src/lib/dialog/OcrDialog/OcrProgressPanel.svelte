@@ -11,10 +11,12 @@
     noticeMessage: string;
     errorMessage: string;
     isRunning: boolean;
+    isPaused: boolean;
     isCancelling: boolean;
     startDisabled: boolean;
     onStart: () => void;
     onCancel: () => void;
+    onTogglePause: () => void;
   }
 
   let {
@@ -26,10 +28,12 @@
     noticeMessage,
     errorMessage,
     isRunning,
+    isPaused,
     isCancelling,
     startDisabled,
     onStart,
     onCancel,
+    onTogglePause,
   }: Props = $props();
 </script>
 
@@ -50,6 +54,9 @@
       <span>
         {$_('ocrdialog.speedup')}：<strong>{progressSpeedUp.toFixed(1)}x</strong>
       </span>
+    {/if}
+    {#if isPaused}
+      <span class="paused-label">{$_('ocrdialog.paused')}</span>
     {/if}
   </div>
   <progress class="wide" max="1" value={progressRatio}></progress>
@@ -72,14 +79,24 @@
         {$_('ocrdialog.start')}
       </button>
     {:else}
-      <button
-        type="button"
-        class="wide cancel-btn"
-        disabled={isCancelling}
-        onclick={onCancel}
-      >
-        {isCancelling ? $_('ocrdialog.cancelling') : $_('ocrdialog.cancel-task')}
-      </button>
+      <div class="action-buttons">
+        <button
+          type="button"
+          class="wide pause-btn"
+          disabled={isCancelling}
+          onclick={onTogglePause}
+        >
+          {isPaused ? $_('ocrdialog.resume-task') : $_('ocrdialog.pause-task')}
+        </button>
+        <button
+          type="button"
+          class="wide cancel-btn"
+          disabled={isCancelling}
+          onclick={onCancel}
+        >
+          {isCancelling ? $_('ocrdialog.cancelling') : $_('ocrdialog.cancel-task')}
+        </button>
+      </div>
     {/if}
   </div>
 </div>
@@ -124,10 +141,25 @@
   }
 }
 
+.paused-label {
+  font-weight: 600;
+  @include warning-text;
+}
+
 .action-row {
   margin-top: 8px;
 
+  .action-buttons {
+    display: flex;
+    gap: 6px;
+  }
+
   .action-btn {
+    padding: 6px 12px;
+    font-weight: 600;
+  }
+
+  .pause-btn {
     padding: 6px 12px;
     font-weight: 600;
   }

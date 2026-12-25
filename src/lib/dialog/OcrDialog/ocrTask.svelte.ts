@@ -33,6 +33,7 @@ export type OcrTaskStartParams = {
 
 export class OcrTaskRunner {
   isRunning = $state(false);
+  isPaused = $state(false);
   isCancelling = $state(false);
   progressRatio = $state(0);
   progressTimestamp = $state(0);
@@ -41,8 +42,7 @@ export class OcrTaskRunner {
   noticeMessage = $state('');
   errorMessage = $state('');
   completedSubs: Subtitles | null = null;
-
-  private activeTaskId: number | null = null;
+  activeTaskId = $state<number | null>(null);
   private taskSeq = Math.floor(Math.random() * 1_000_000) + 1;
   private cancelWaiter: (() => void) | null = null;
 
@@ -60,6 +60,7 @@ export class OcrTaskRunner {
     this.noticeMessage = '';
     this.resetProgress();
     this.isCancelling = false;
+    this.isPaused = false;
     this.isRunning = true;
     this.callbacks.onStart();
 
@@ -97,6 +98,7 @@ export class OcrTaskRunner {
               break;
             case 'cancelled': {
               this.isRunning = false;
+              this.isPaused = false;
               this.isCancelling = false;
               this.activeTaskId = null;
               this.callbacks.onStop();
@@ -122,6 +124,7 @@ export class OcrTaskRunner {
             }
             case 'error': {
               this.isRunning = false;
+              this.isPaused = false;
               this.isCancelling = false;
               this.activeTaskId = null;
               this.callbacks.onStop();
@@ -134,6 +137,7 @@ export class OcrTaskRunner {
             case 'completed': {
               this.progressRatio = 1;
               this.isRunning = false;
+              this.isPaused = false;
               this.isCancelling = false;
               this.activeTaskId = null;
               this.callbacks.onStop();
@@ -158,11 +162,22 @@ export class OcrTaskRunner {
       );
     } catch (error) {
       this.isRunning = false;
+      this.isPaused = false;
       this.isCancelling = false;
       this.activeTaskId = null;
       this.callbacks.onStop();
       this.errorMessage = String(error);
     }
+  }
+
+  async setPaused(paused: boolean) {
+    if (!this.isRunning || this.activeTaskId === null || this.isCancelling) return;
+    const updated = await MAPI.ocrSetTaskPaused(this.activeTaskId, paused);
+    if (updated) this.isPaused = paused;
+  }
+
+  async togglePause() {
+    await this.setPaused(!this.isPaused);
   }
 
   async cancel() {

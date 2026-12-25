@@ -1,8 +1,5 @@
 use std::path::Path;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ffmpeg::error::EAGAIN;
@@ -11,7 +8,7 @@ use tauri::ipc::Channel;
 
 use crate::media::{accel, demux, units};
 use crate::ocr::{
-    OcrAnchor, OcrCue, OcrEvent, OcrRoi,
+    OcrAnchor, OcrCue, OcrEvent, OcrRoi, OcrTaskState,
     engine::OcrSession,
     preprocess::{
         GrayBuffer, RoiExtractor, RoiSignature, compute_pixel_roi, detect_subtitle_line,
@@ -42,7 +39,7 @@ pub(super) fn run_anchor_fast_pipeline(
     high_contrast: bool,
     confidence_threshold: f32,
     ocr_session: &mut OcrSession,
-    cancel_flag: &Arc<AtomicBool>,
+    task_state: &Arc<OcrTaskState>,
     channel: &Channel<OcrEvent>,
 ) -> Result<Option<Vec<OcrCue>>, String> {
     let mut demuxer = demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
@@ -136,7 +133,7 @@ pub(super) fn run_anchor_fast_pipeline(
     let mut step_frame = |decoded_raw: &ffmpeg::frame::Video,
                           pkt_pos: isize|
      -> Result<bool, String> {
-        if cancel_flag.load(Ordering::Relaxed) {
+        if !task_state.wait_if_paused() {
             return Ok(false);
         }
 
@@ -224,7 +221,7 @@ pub(super) fn run_anchor_fast_pipeline(
                 roi_extractor: &mut roi_extractor,
                 ocr_rgb_buf: &mut ocr_rgb_buf,
                 impression_rgb_buf: &mut impression_rgb_buf,
-                cancel_flag: cancel_flag.as_ref(),
+                task_state: task_state.as_ref(),
                 ocr_cache: &mut ocr_cache,
                 channel,
                 last_detection_report: &mut last_detection_report,
@@ -257,7 +254,7 @@ pub(super) fn run_anchor_fast_pipeline(
 
     let mut cancelled = false;
     'scan: while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
-        if cancel_flag.load(Ordering::Relaxed) {
+        if task_state.is_cancelled() {
             cancelled = true;
             break;
         }

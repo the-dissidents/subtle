@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use tauri::ipc::Channel;
 
 use crate::ocr::{
-    OcrAnchor, OcrEvent, OcrRect,
+    OcrAnchor, OcrEvent, OcrRect, OcrTaskState,
     engine::OcrSession,
     preprocess::{
         GridBBox, RoiExtractor, RoiSignature, bbox_highpass_energy,
@@ -91,7 +90,7 @@ pub(super) struct TickContext<'a> {
     pub(super) roi_extractor: &'a mut RoiExtractor,
     pub(super) ocr_rgb_buf: &'a mut image::RgbImage,
     pub(super) impression_rgb_buf: &'a mut image::RgbImage,
-    pub(super) cancel_flag: &'a AtomicBool,
+    pub(super) task_state: &'a OcrTaskState,
     pub(super) ocr_cache: &'a mut Option<CachedOcrOutput>,
     pub(super) channel: &'a Channel<OcrEvent>,
     pub(super) last_detection_report: &'a mut Option<Instant>,
@@ -118,7 +117,7 @@ impl TickContext<'_> {
             self.confidence_threshold,
             &mut *self.ocr_rgb_buf,
             &mut *self.impression_rgb_buf,
-            self.cancel_flag,
+            self.task_state,
             &mut *self.ocr_cache,
         )?;
         report_frame_detections(

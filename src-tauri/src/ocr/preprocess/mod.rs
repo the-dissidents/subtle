@@ -1,4 +1,5 @@
 mod bitmap;
+mod debug_crop;
 mod gray;
 mod impression;
 mod line_trim;
@@ -8,6 +9,7 @@ mod signature;
 mod tests;
 
 pub use bitmap::{RawBitmapRect, prepare_bitmap_rects};
+pub use debug_crop::{debug_crop_from_gray, debug_crop_from_rgb, debug_rgba_from_rgb};
 pub use gray::GrayBuffer;
 pub use impression::extract_impression;
 pub use line_trim::detect_subtitle_line;

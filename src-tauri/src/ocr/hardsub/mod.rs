@@ -1,8 +1,5 @@
 use std::path::Path;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 use std::time::Instant;
 
 use log::info;
@@ -10,7 +7,7 @@ use tauri::ipc::Channel;
 
 use crate::media::demux;
 use crate::ocr::{
-    OcrAnchor, OcrCue, OcrEvent,
+    OcrAnchor, OcrCue, OcrEvent, OcrTaskState,
     engine::OcrSession,
     preprocess::{GrayBuffer, RoiSignature, compute_signature},
     resolve_time_range,
@@ -96,7 +93,7 @@ pub fn run_hardsub_ocr(
     confidence_threshold: f32,
     start_time: Option<f64>,
     end_time: Option<f64>,
-    cancel_flag: &Arc<AtomicBool>,
+    task_state: &Arc<OcrTaskState>,
     channel: &Channel<OcrEvent>,
 ) -> Result<Option<Vec<OcrCue>>, String> {
     if preset_anchors.is_empty() {
@@ -126,7 +123,7 @@ pub fn run_hardsub_ocr(
     })?;
 
     let anchors = preset_anchors.to_vec();
-    if cancel_flag.load(Ordering::Relaxed) {
+    if task_state.is_cancelled() {
         return Ok(None);
     }
 
@@ -156,7 +153,7 @@ pub fn run_hardsub_ocr(
         high_contrast,
         confidence_threshold,
         &mut ocr_session,
-        cancel_flag,
+        task_state,
         channel,
     )?;
     info!(

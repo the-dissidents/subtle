@@ -32,6 +32,28 @@ export type OcrPreviewFrame = {
     rgba: Uint8ClampedArray<ArrayBuffer>,
 };
 
+export type OcrDebugCropFrame = {
+    width: number,
+    height: number,
+    time: number,
+    anchorIndex: number,
+    rgba: Uint8ClampedArray<ArrayBuffer>,
+};
+
+export type OcrDebugRecognizedLine = {
+    width: number,
+    height: number,
+    confidence: number,
+    text: string,
+    rgba: Uint8ClampedArray<ArrayBuffer>,
+};
+
+export type OcrDebugRecognizerCrops = {
+    time: number,
+    anchorIndex: number,
+    lines: OcrDebugRecognizedLine[],
+};
+
 export class MediaError extends Error {
     constructor(msg: string, public readonly from: string) {
         super(`${msg} (${from})`);
@@ -675,5 +697,38 @@ export const MAPI = {
 
     async ocrCancelTask(taskId: number) {
         return await invoke<boolean>('ocr_cancel_task', { taskId });
+    },
+
+    async ocrSetTaskPaused(taskId: number, paused: boolean) {
+        return await invoke<boolean>('ocr_set_task_paused', { taskId, paused });
+    },
+
+    async ocrGrabDebugCrop(taskId: number): Promise<OcrDebugCropFrame> {
+        const buf = await invoke<ArrayBuffer>('ocr_grab_debug_crop', { taskId });
+        const view = new BinaryReader(buf);
+        const width = view.readU32();
+        const height = view.readU32();
+        const time = view.readF64();
+        const anchorIndex = view.readU32();
+        const rgba = view.readU8ClampedArray(width * height * 4, { copy: true });
+        return { width, height, time, anchorIndex, rgba };
+    },
+
+    async ocrGrabDebugRecognizerCrops(taskId: number): Promise<OcrDebugRecognizerCrops> {
+        const buf = await invoke<ArrayBuffer>('ocr_grab_debug_recognizer_crops', { taskId });
+        const view = new BinaryReader(buf);
+        const time = view.readF64();
+        const anchorIndex = view.readU32();
+        const count = view.readU32();
+        const lines: OcrDebugRecognizedLine[] = [];
+        for (let i = 0; i < count; i++) {
+            const width = view.readU32();
+            const height = view.readU32();
+            const confidence = view.readF64();
+            const text = view.readString();
+            const rgba = view.readU8ClampedArray(width * height * 4, { copy: true });
+            lines.push({ width, height, confidence, text, rgba });
+        }
+        return { time, anchorIndex, lines };
     }
 };

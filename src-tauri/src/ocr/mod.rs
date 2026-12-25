@@ -30,7 +30,7 @@ pub mod vobsub;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 use log::{info, warn};
 use tauri::ipc::Channel;
@@ -49,6 +49,8 @@ const OCR_UNAVAILABLE_MESSAGE: &str = "OCR is not available on Intel Macs";
 #[cfg(all(debug_assertions, not(all(target_os = "macos", target_arch = "x86_64"))))]
 pub use cli::try_run as run_debug_cli;
 pub use registry::OcrTaskRegistry;
+pub(crate) use registry::{OcrDebugCrop, OcrTaskState};
+pub(crate) use registry::{OcrDebugRecognizedLine, OcrDebugRecognizerCrops};
 pub use types::{
     OcrAnchor, OcrColor, OcrCue, OcrEvent, OcrImpression, OcrLanguageInfo, OcrRect, OcrTaskConfig,
 };
@@ -135,6 +137,62 @@ pub fn ocr_cancel_task(task_id: u32, state: State<'_, Arc<Mutex<OcrTaskRegistry>
     cancelled
 }
 
+#[tauri::command]
+pub fn ocr_set_task_paused(
+    task_id: u32,
+    paused: bool,
+    state: State<'_, Arc<Mutex<OcrTaskRegistry>>>,
+) -> bool {
+    let updated = state.lock().is_ok_and(|mut reg| reg.set_paused(task_id, paused));
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    info!("ocr: pause request task={task_id} paused={paused} updated={updated}");
+    updated
+}
+
+#[tauri::command]
+pub fn ocr_grab_debug_crop(
+    task_id: u32,
+    state: State<'_, Arc<Mutex<OcrTaskRegistry>>>,
+) -> Result<ipc::Response, String> {
+    let crop = state
+        .lock()
+        .ok()
+        .and_then(|reg| reg.debug_crop(task_id))
+        .ok_or_else(|| "no debug crop available".to_string())?;
+    let mut buf = Vec::with_capacity(20 + crop.rgba.len());
+    buf.extend_from_slice(&crop.width.to_le_bytes());
+    buf.extend_from_slice(&crop.height.to_le_bytes());
+    buf.extend_from_slice(&crop.time.to_le_bytes());
+    buf.extend_from_slice(&(crop.anchor_idx as u32).to_le_bytes());
+    buf.extend_from_slice(&crop.rgba);
+    Ok(ipc::Response::new(buf))
+}
+
+#[tauri::command]
+pub fn ocr_grab_debug_recognizer_crops(
+    task_id: u32,
+    state: State<'_, Arc<Mutex<OcrTaskRegistry>>>,
+) -> Result<ipc::Response, String> {
+    let snapshot = state
+        .lock()
+        .ok()
+        .and_then(|reg| reg.debug_recognizer_crops(task_id))
+        .ok_or_else(|| "no recognizer debug crops available".to_string())?;
+    let mut buf = Vec::new();
+    buf.extend_from_slice(&snapshot.time.to_le_bytes());
+    buf.extend_from_slice(&(snapshot.anchor_idx as u32).to_le_bytes());
+    buf.extend_from_slice(&(snapshot.lines.len() as u32).to_le_bytes());
+    for line in &snapshot.lines {
+        buf.extend_from_slice(&line.width.to_le_bytes());
+        buf.extend_from_slice(&line.height.to_le_bytes());
+        buf.extend_from_slice(&f64::from(line.confidence).to_le_bytes());
+        buf.extend_from_slice(&(line.text.len() as u32).to_le_bytes());
+        buf.extend_from_slice(line.text.as_bytes());
+        buf.extend_from_slice(&line.rgba);
+    }
+    Ok(ipc::Response::new(buf))
+}
+
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 #[tauri::command]
 pub fn ocr_start_task(
@@ -158,7 +216,7 @@ pub fn ocr_start_task(
         }
     );
     let registry = Arc::clone(&state);
-    let cancel_flag = registry
+    let task_state = registry
         .lock()
         .map_err(|_| "OCR registry lock poisoned".to_string())?
         .register(config.task_id);
@@ -189,7 +247,7 @@ pub fn ocr_start_task(
                     config.confidence_threshold,
                     config.start_time,
                     config.end_time,
-                    &cancel_flag,
+                    &task_state,
                     &channel,
                 ),
                 OcrSourceConfig::HardSub {
@@ -207,13 +265,13 @@ pub fn ocr_start_task(
                     config.confidence_threshold,
                     config.start_time,
                     config.end_time,
-                    &cancel_flag,
+                    &task_state,
                     &channel,
                 ),
             };
 
             match outcome {
-                Ok(Some(cues)) if cancel_flag.load(Ordering::Relaxed) => {
+                Ok(Some(cues)) if task_state.is_cancelled() => {
                     info!(
                         "ocr: task={} cancelled, retaining cues={}",
                         _guard.task_id,
@@ -234,7 +292,7 @@ pub fn ocr_start_task(
                     let _ = channel.send(OcrEvent::Cancelled { cues: Vec::new() });
                 }
                 Err(err) => {
-                    if cancel_flag.load(Ordering::Relaxed) {
+                    if task_state.is_cancelled() {
                         info!("ocr: task={} cancelled during error: {err}", _guard.task_id);
                         let _ = channel.send(OcrEvent::Cancelled { cues: Vec::new() });
                     } else {
