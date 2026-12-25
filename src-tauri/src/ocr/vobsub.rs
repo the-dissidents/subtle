@@ -39,7 +39,6 @@ pub fn run_vobsub_ocr(
     path: &Path,
     subtitle_stream_index: usize,
     language: &str,
-    _similarity_threshold: f64,
     confidence_threshold: f32,
     start_time: Option<f64>,
     end_time: Option<f64>,
@@ -68,14 +67,13 @@ pub fn run_vobsub_ocr(
     let (t_start, t_end_opt) = resolve_time_range(total_duration, start_time, end_time)?;
     let effective_end = t_end_opt.unwrap_or(total_duration);
     info!(
-        "vobsub: starting OCR path={} stream={} codec={} range={:.2}..{:.2} lang={} similarity={:.2} confidence={:.2}",
+        "vobsub: starting OCR path={} stream={} codec={} range={:.2}..{:.2} lang={} confidence={:.2}",
         path.display(),
         subtitle_stream_index,
         codec_id.name(),
         t_start,
         effective_end,
         language,
-        _similarity_threshold,
         confidence_threshold
     );
     let effective_span = (effective_end - t_start).max(0.1);

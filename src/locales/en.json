@@ -814,8 +814,6 @@
     "roi-title": "Burned-in Subtitle ROI (drag to move or resize)",
     "sampling": "Coarse sample rate",
     "sampling-d": "Checks per second (recommended 2–4 FPS, default 3); onset and disappearance boundaries are automatically binary-searched to single-frame millisecond precision.",
-    "similarity": "Merge similarity",
-    "similarity-d": "Merge consecutive segments when normalized Levenshtein similarity meets threshold",
     "speedup": "Speed",
     "start": "Start OCR & Import SRT",
     "time-range": "Time range",

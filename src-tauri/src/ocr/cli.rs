@@ -51,7 +51,6 @@ struct Options {
     anchors: Vec<OcrAnchor>,
     sample_fps: f64,
     high_contrast: bool,
-    similarity_threshold: f64,
     confidence_threshold: f32,
     detect_anchors_only: bool,
     show_boxes: bool,
@@ -78,7 +77,6 @@ impl Default for Options {
             anchors: Vec::new(),
             sample_fps: 3.0,
             high_contrast: false,
-            similarity_threshold: 0.85,
             confidence_threshold: 0.9,
             detect_anchors_only: false,
             show_boxes: false,
@@ -170,9 +168,6 @@ fn parse_args() -> Result<Option<Options>, String> {
             "--confidence" => {
                 opts.confidence_threshold = parse_f64(args.next().as_ref(), "--confidence")? as f32;
             }
-            "--similarity" => {
-                opts.similarity_threshold = parse_f64(args.next().as_ref(), "--similarity")?;
-            }
             "--high-contrast" => opts.high_contrast = true,
             "--detect-anchors" => opts.detect_anchors_only = true,
             "--boxes" => opts.show_boxes = true,
@@ -225,7 +220,6 @@ fn print_help() {
            --anchor x,y,w,h[,n] Preset anchor (repeatable); skips probing\n\
            --fps <n>            Coarse sampling rate (default: 3)\n\
            --confidence <0..1>  Hard-sub confidence threshold (default: 0.9)\n\
-           --similarity <0..1>  Track similarity threshold (default: 0.85)\n\
            --high-contrast      Enable high-contrast ROI extraction\n\
            --detect-anchors     Run only Stage 1 anchor probing and print anchors\n\
            --boxes              Print DetectedBoxes events\n\
@@ -554,7 +548,6 @@ fn run(opts: Options) -> Result<(), String> {
         opts.sample_fps,
         opts.high_contrast,
         &opts.language,
-        opts.similarity_threshold,
         opts.confidence_threshold,
         opts.start_time,
         opts.end_time,

@@ -143,11 +143,10 @@ pub fn ocr_start_task(
     channel: Channel<OcrEvent>,
 ) -> Result<(), String> {
     info!(
-        "ocr: start task={} path={} lang={} similarity={:.2} confidence={:.2} range={:?}..{:?} source={}",
+        "ocr: start task={} path={} lang={} confidence={:.2} range={:?}..{:?} source={}",
         config.task_id,
         config.path,
         config.language,
-        config.similarity_threshold,
         config.confidence_threshold,
         config.start_time,
         config.end_time,
@@ -187,7 +186,6 @@ pub fn ocr_start_task(
                     media_path,
                     *subtitle_stream_index,
                     &config.language,
-                    config.similarity_threshold,
                     config.confidence_threshold,
                     config.start_time,
                     config.end_time,
@@ -206,7 +204,6 @@ pub fn ocr_start_task(
                     *sample_fps,
                     *high_contrast,
                     &config.language,
-                    config.similarity_threshold,
                     config.confidence_threshold,
                     config.start_time,
                     config.end_time,

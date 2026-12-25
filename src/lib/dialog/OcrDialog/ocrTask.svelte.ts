@@ -23,7 +23,6 @@ export type OcrTaskCallbacks = {
 export type OcrTaskStartParams = {
   path: string;
   language: string;
-  similarityThreshold: number;
   confidenceThreshold: number;
   startTime: number | null;
   endTime: number | null;
@@ -76,7 +75,6 @@ export class OcrTaskRunner {
           taskId,
           path: params.path,
           language: params.language,
-          similarityThreshold: params.similarityThreshold,
           confidenceThreshold: params.confidenceThreshold,
           startTime: params.startTime,
           endTime: params.endTime,

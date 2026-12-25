@@ -152,11 +152,6 @@
     font-size: 90%;
   }
 
-  .hint-inline {
-    font-size: 85%;
-    @include muted;
-  }
-
   .toolbar-actions {
     display: inline-flex;
     align-items: center;

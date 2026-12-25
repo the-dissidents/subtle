@@ -14,7 +14,6 @@
     isRunning: boolean;
     languages: readonly OcrLanguageInfo[];
     language: string;
-    similarityPercent: number;
     confidencePercent: number;
     // highContrast: boolean;
     // sampleFps: number;
@@ -37,7 +36,6 @@
     isRunning,
     languages,
     language = $bindable(),
-    similarityPercent = $bindable(),
     confidencePercent = $bindable(),
     // highContrast = $bindable(),
     // sampleFps = $bindable(),
@@ -121,21 +119,6 @@
     {#if selectedLangInfo && !selectedLangInfo.installed}
       <div class="hint warning">{$_('ocrdialog.lang-not-installed-hint')}</div>
     {/if}
-  </ConfigRow>
-
-  <ConfigRow name={$_('ocrdialog.similarity')}>
-    <div class="inline-controls">
-      <NumberInput
-        min="75"
-        max="98"
-        step="1"
-        disabled={isRunning}
-        bind:value={similarityPercent}
-        onchange={onPersist}
-      />
-      <span>%</span>
-      <span class="hint-inline">{$_('ocrdialog.similarity-d')}</span>
-    </div>
   </ConfigRow>
 
   <ConfigRow name={$_('ocrdialog.confidence-threshold')}>

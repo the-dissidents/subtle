@@ -46,7 +46,6 @@ interface Props {
 const ZOcrMemorized = z.object({
   language: z.string(),
   sampleFps: z.number(),
-  similarityPercent: z.number(),
   confidencePercent: z.optional(z.number()),
   highContrast: z.boolean(),
 });
@@ -54,7 +53,6 @@ const ZOcrMemorized = z.object({
 const savedSettings = Memorized.$('ocrDialogSettings', ZOcrMemorized, {
   language: 'auto',
   sampleFps: 3,
-  similarityPercent: 85,
   confidencePercent: 90,
   highContrast: false,
 });
@@ -99,7 +97,6 @@ let selectedVobSubStream = $state<number>(
 let languages = $state<OcrLanguageInfo[]>(FALLBACK_LANGUAGES);
 let language = $state<string>(savedSettings.get().language);
 let sampleFps = $state<number>(savedSettings.get().sampleFps);
-let similarityPercent = $state<number>(savedSettings.get().similarityPercent);
 let confidencePercent = $state<number>(savedSettings.get().confidencePercent ?? 90);
 let highContrast = $state<boolean>(savedSettings.get().highContrast);
 let isProbingAnchors = $state<boolean>(false);
@@ -148,7 +145,6 @@ function persistSettings() {
   savedSettings.set({
     language,
     sampleFps: Math.min(8, Math.max(1, sampleFps)),
-    similarityPercent: Math.min(98, Math.max(75, similarityPercent)),
     confidencePercent: Math.min(99, Math.max(0, confidencePercent)),
     highContrast,
   });
@@ -295,7 +291,6 @@ async function startOcr() {
   await task.start({
     path: videoPath,
     language,
-    similarityThreshold: Math.min(0.98, Math.max(0.75, similarityPercent / 100)),
     confidenceThreshold,
     startTime: taskStart,
     endTime: taskEnd,
@@ -365,7 +360,6 @@ onMount(async () => {
     isRunning={task.isRunning}
     {languages}
     bind:language
-    bind:similarityPercent
     bind:confidencePercent
     // bind:highContrast
     // bind:sampleFps

@@ -60,7 +60,6 @@ pub struct OcrTaskConfig {
     pub task_id: u32,
     pub path: String,
     pub language: String,
-    pub similarity_threshold: f64,
     #[serde(default = "default_confidence_threshold")]
     pub confidence_threshold: f32,
     #[serde(default)]
