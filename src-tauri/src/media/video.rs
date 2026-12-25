@@ -46,19 +46,6 @@ impl Decoder {
 
         // create decoder
         let mut decoder_ctx = codec::Context::new_with_codec(codec).decoder();
-        let thread_count = num_cpus::get().min(16);
-
-        decoder_ctx.set_threading(codec::threading::Config {
-            kind: codec::threading::Type::Frame,
-            count: thread_count
-        });
-
-        debug!(
-            "video::Decoder::create: codec = {:?}, using {} threads (num_cpus={})",
-            decoder_ctx.codec().map(|x| x.id()),
-            thread_count,
-            num_cpus::get()
-        );
 
         let accelerator_name =
             if !accel { "" }
@@ -66,8 +53,9 @@ impl Decoder {
             else if cfg!(target_os = "macos") { "videotoolbox" }
             else { "" };
         let accelerator =
-            if accel::HardwareDecoder::available_types()
-                .iter().any(|x| x == accelerator_name)
+            if !accelerator_name.is_empty()
+                && accel::HardwareDecoder::available_types()
+                    .iter().any(|x| x == accelerator_name)
             {
                 match accel::HardwareDecoder::create(accelerator_name, &mut decoder_ctx) {
                     Ok(x) => {
@@ -80,6 +68,27 @@ impl Decoder {
                     }
                 }
             } else { None };
+
+        // Cap frame-threading to <= 3 when hardware acceleration is active: FFmpeg allocates one
+        // extra GPU surface per frame-thread (`initial_pool_size += thread_count`) and serializes
+        // D3D11VA/VideoToolbox submissions on a device lock, so 16 threads only bloat VRAM & seek latency.
+        let thread_count = if accelerator.is_some() {
+            num_cpus::get().clamp(1, 3)
+        } else {
+            num_cpus::get().min(16)
+        };
+        decoder_ctx.set_threading(codec::threading::Config {
+            kind: codec::threading::Type::Frame,
+            count: thread_count
+        });
+
+        debug!(
+            "video::Decoder::create: codec = {:?}, using {} threads (num_cpus={}, hwaccel={})",
+            decoder_ctx.codec().map(|x| x.id()),
+            thread_count,
+            num_cpus::get(),
+            accelerator.is_some()
+        );
 
         check!(decoder_ctx.set_parameters(stream.parameters()))?; // avcodec_parameters_to_context
         let decoder = check!(decoder_ctx.video())?;            // avcodec_open2
@@ -165,7 +174,7 @@ impl Decoder {
             .unwrap_or(decoded.packet().dts)
         ).to_seconds(self.stream_info.timebase());
 
-        if self.accelerator.is_some() {
+        if self.accelerator.is_some() && accel::HardwareDecoder::is_hw_frame(&decoded) {
             let mut sw_frame = frame::VideoData::empty();
             check!(accel::HardwareDecoder::transfer_frame(&decoded, &mut sw_frame))?;
             decoded = sw_frame;
@@ -258,7 +267,9 @@ impl Player {
 impl Player {
     pub fn create(decoder: &Decoder) -> Result<Self, MediaError> {
         let format = if decoder.accelerator.as_ref().is_some() {
-            format::Pixel::NV12 // TODO: I just guessed one
+            format::Pixel::NV12
+        } else if decoder.inner.format() == format::Pixel::None {
+            format::Pixel::YUV420P
         } else {
             decoder.inner.format()
         };

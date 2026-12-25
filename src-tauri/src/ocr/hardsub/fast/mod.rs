@@ -171,13 +171,20 @@ pub(super) fn run_anchor_fast_pipeline(
             return Ok(true);
         }
 
+        let mut mapped_frame = ffmpeg::frame::Video::empty();
         let frame: &ffmpeg::frame::Video =
             if hw_accel.is_some() && accel::HardwareDecoder::is_hw_frame(decoded_raw) {
-                if let Err(e) = accel::HardwareDecoder::transfer_frame(decoded_raw, &mut sw_frame) {
-                    warn!("hardsub::run_anchor_fast_pipeline: hw frame transfer failed: {e}");
-                    return Ok(true);
+                if accel::HardwareDecoder::map_frame(decoded_raw, &mut mapped_frame).is_ok() {
+                    &mapped_frame
+                } else {
+                    if let Err(e) =
+                        accel::HardwareDecoder::transfer_frame(decoded_raw, &mut sw_frame)
+                    {
+                        warn!("hardsub::run_anchor_fast_pipeline: hw frame transfer failed: {e}");
+                        return Ok(true);
+                    }
+                    &sw_frame
                 }
-                &sw_frame
             } else {
                 decoded_raw
             };

@@ -378,7 +378,11 @@ pub(super) fn open_capped_video_decoder(
         ""
     };
 
-    let hw_accel = if !accel_name.is_empty()
+    // Hardware decoding is opt-in for OCR: on macOS VideoToolbox frame mapping/transfer adds
+    // latency that makes the sequential decode+OCR pipeline slower despite lower CPU usage.
+    let hw_opt_in = std::env::var("SUBTLE_OCR_HWACCEL").is_ok_and(|v| v != "0");
+    let hw_accel = if hw_opt_in
+        && !accel_name.is_empty()
         && accel::HardwareDecoder::available_types()
             .iter()
             .any(|x| x == accel_name)
