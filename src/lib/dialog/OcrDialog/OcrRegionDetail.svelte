@@ -84,11 +84,7 @@
       <input type="text"
         class={{invalid: styleError !== null}}
         disabled={region.styleMode !== 'new'}
-        value={region.styleName}
-        oninput={(ev) => {
-          if (!styleError)
-            region.styleName = ev.currentTarget.value
-        }}
+        bind:value={region.styleName}
       />
     </label>
     {#if styleError}
