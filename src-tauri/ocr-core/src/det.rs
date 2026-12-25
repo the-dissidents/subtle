@@ -8,8 +8,7 @@ use crate::{
     db_postprocess::{DbPostProcess, DbPostProcessConfig},
     geometry::Quad,
     image_ops::{
-        apply_vertical_padding, crop_perspective, prepare_det_input, resize_image_within_bounds,
-        rgb_to_nchw,
+        apply_vertical_padding, prepare_det_input, resize_image_within_bounds, rgb_to_nchw,
     },
     model::ModelPaths,
     session::{SessionOptions, build_session},
@@ -148,10 +147,15 @@ impl Detector {
             map_back(&mut quad, ratio_w, ratio_h, padding_top, image.dimensions());
             // Crop from the original-resolution image after mapping boxes back so small glyphs
             // retain detail instead of being cropped from the downscaled detector input.
-            // Give the recognizer a little horizontal margin so thin leading/trailing glyphs
-            // (e.g. a leading "I") are not clipped out of the crop.
-            let crop_quad = expanded_crop_quad(&quad, image.width(), image.height());
-            let crop = crop_perspective(image, &crop_quad)?;
+            // Subtitle lines are effectively unrotated, so use the axis-aligned bounding box
+            // and skip perspective resampling. Give the recognizer a little horizontal margin
+            // so thin leading/trailing glyphs (e.g. a leading "I") are not clipped out.
+            let Some((x, y, width, height)) =
+                expanded_crop_bounds(&quad, image.width(), image.height())
+            else {
+                continue;
+            };
+            let crop = image::imageops::crop_imm(image, x, y, width, height).to_image();
             out.push(DetectedLine {
                 bbox: quad,
                 score,
@@ -210,44 +214,27 @@ impl Detector {
     }
 }
 
-/// Expands a line quad horizontally along the text direction before recognizer cropping.
-fn expanded_crop_quad(quad: &Quad, image_w: u32, image_h: u32) -> Quad {
+/// Returns the clipped `(x, y, width, height)` axis-aligned crop rectangle for a detected quad,
+/// expanded horizontally by a fraction of the line height on both sides.
+fn expanded_crop_bounds(
+    quad: &Quad,
+    image_w: u32,
+    image_h: u32,
+) -> Option<(u32, u32, u32, u32)> {
     const HORIZONTAL_PADDING_RATIO: f32 = 0.50;
-    let mut q = quad.ordered();
-    let pad = q.height_f32() * HORIZONTAL_PADDING_RATIO;
-    if pad <= 0.5 || image_w == 0 || image_h == 0 {
-        return q;
+    if image_w == 0 || image_h == 0 {
+        return None;
     }
-    let normalize = |dx: f32, dy: f32| {
-        let len = (dx * dx + dy * dy).sqrt();
-        if len <= f32::EPSILON {
-            [1.0, 0.0]
-        } else {
-            [dx / len, dy / len]
-        }
-    };
-    let top = normalize(
-        q.points[1][0] - q.points[0][0],
-        q.points[1][1] - q.points[0][1],
-    );
-    let bottom = normalize(
-        q.points[2][0] - q.points[3][0],
-        q.points[2][1] - q.points[3][1],
-    );
-    let mut dir = normalize(top[0] + bottom[0], top[1] + bottom[1]);
-    if (top[0] + bottom[0]).abs() + (top[1] + bottom[1]).abs() <= f32::EPSILON {
-        dir = [1.0, 0.0];
+    let (x0, y0, x1, y1) = quad.axis_aligned_bounds();
+    let pad = (quad.height_f32() * HORIZONTAL_PADDING_RATIO).ceil() as u32;
+    let x0 = x0.min(image_w).saturating_sub(pad);
+    let x1 = x1.min(image_w).saturating_add(pad).min(image_w);
+    let y0 = y0.min(image_h);
+    let y1 = y1.min(image_h);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
     }
-    for idx in [0usize, 3] {
-        q.points[idx][0] -= dir[0] * pad;
-        q.points[idx][1] -= dir[1] * pad;
-    }
-    for idx in [1usize, 2] {
-        q.points[idx][0] += dir[0] * pad;
-        q.points[idx][1] += dir[1] * pad;
-    }
-    q.clip(image_w, image_h);
-    q
+    Some((x0, y0, x1 - x0, y1 - y0))
 }
 
 fn map_back(quad: &mut Quad, ratio_w: f32, ratio_h: f32, padding_top: u32, size: (u32, u32)) {
@@ -265,12 +252,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expanded_crop_quad_adds_horizontal_margin_without_changing_bbox() {
+    fn expanded_crop_bounds_adds_horizontal_margin_and_clips() {
         let quad = Quad::from_xyxy(10.0, 10.0, 40.0, 30.0);
-        let expanded = expanded_crop_quad(&quad, 100, 100);
-        assert!((expanded.width_f32() - 38.0).abs() < 0.01);
-        assert!((expanded.height_f32() - 20.0).abs() < 0.01);
-        let (x0, _, x1, _) = expanded.axis_aligned_bounds();
-        assert_eq!((x0, x1), (6, 44));
+        assert_eq!(
+            expanded_crop_bounds(&quad, 100, 100),
+            Some((0, 10, 50, 20))
+        );
+
+        let near_edge = Quad::from_xyxy(0.0, 0.0, 20.0, 10.0);
+        assert_eq!(
+            expanded_crop_bounds(&near_edge, 100, 100),
+            Some((0, 0, 25, 10))
+        );
+
+        let degenerate = Quad::from_xyxy(10.0, 10.0, 10.0, 10.0);
+        assert_eq!(expanded_crop_bounds(&degenerate, 100, 100), None);
+    }
+
+    #[test]
+    fn axis_aligned_crop_preserves_source_pixels() {
+        let mut img = RgbImage::from_pixel(20, 20, image::Rgb([0, 0, 0]));
+        for y in 5..15 {
+            for x in 4..16 {
+                img.put_pixel(x, y, image::Rgb([200, 100, 50]));
+            }
+        }
+        let quad = Quad::from_xyxy(6.0, 6.0, 14.0, 14.0);
+        let (x, y, width, height) = expanded_crop_bounds(&quad, 20, 20).expect("crop bounds");
+        let crop = image::imageops::crop_imm(&img, x, y, width, height).to_image();
+        assert_eq!(crop.dimensions(), (16, 8));
+        assert_eq!(crop.get_pixel(2, 0).0, [200, 100, 50]);
+        assert_eq!(crop.get_pixel(0, 0).0, [0, 0, 0]);
     }
 }

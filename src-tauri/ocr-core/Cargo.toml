@@ -10,7 +10,6 @@ publish = false
 anyhow = "1.0.100"
 fs2 = "0.4"
 image = { version = "0.25.10", default-features = false }
-imageproc = { version = "0.25", default-features = false }
 log = "0.4.22"
 ndarray = "0.17"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "api-24", "download-binaries", "copy-dylibs", "tls-rustls"] }
