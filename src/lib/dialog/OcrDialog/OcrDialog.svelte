@@ -2,7 +2,6 @@
 import { onMount } from 'svelte';
 import { _ } from 'svelte-i18n';
 import * as z from 'zod/v4-mini';
-import { CircleXIcon } from '@lucide/svelte';
 
 import DialogBase from '../../DialogBase.svelte';
 import {
@@ -14,7 +13,7 @@ import {
 import { Memorized } from '$lib/config/MemorizedValue.svelte';
 import { Playback } from '$lib/frontend/Playback';
 import { Source } from '$lib/frontend/Source.svelte';
-import type { SubtitleStyle, Subtitles } from '$lib/core/Subtitles.svelte';
+import type { Subtitles } from '$lib/core/Subtitles.svelte';
 import {
   clampOcrRoi,
   DEFAULT_OCR_ROI,
@@ -31,14 +30,12 @@ import {
   regionStyleAssignments,
   regionStyleError,
   replaceRegionsFromAnchors,
-  setRegionPercent,
   updateRegionRect,
 } from './regions';
 import {
   FALLBACK_LANGUAGES,
   type OcrDialogMode,
   type OcrRegionState,
-  type RegionStyleMode,
 } from './types';
 
 interface Props {
@@ -267,22 +264,6 @@ function updateRegionRectById(id: number, rect: OcrRoi) {
   if (region) updateRegionRect(region, rect);
 }
 
-function setSelectedPercent(field: 'x' | 'y' | 'width' | 'height', percent: number) {
-  if (selectedRegion) setRegionPercent(selectedRegion, field, percent);
-}
-
-function setSelectedStyleMode(styleMode: RegionStyleMode) {
-  if (selectedRegion) selectedRegion.styleMode = styleMode;
-}
-
-function setSelectedStyle(style: SubtitleStyle) {
-  if (selectedRegion) selectedRegion.style = style;
-}
-
-function setSelectedStyleName(name: string) {
-  if (selectedRegion) selectedRegion.styleName = name;
-}
-
 async function startOcr() {
   if (task.isRunning || !videoPath) return;
   if (mode === 'vobSub' && selectedVobSubStream < 0) {
@@ -373,19 +354,7 @@ onMount(async () => {
   ]}
 >
   {#snippet header()}
-    <div class="dialog-header-row">
-      <h3>{$_('ocrdialog.header')}</h3>
-      <button
-        type="button"
-        class="header-close-btn"
-        title={$_('comparedialog.close')}
-        aria-label={$_('comparedialog.close')}
-        disabled={task.isCancelling}
-        onclick={() => inner.close('close')}
-      >
-        <CircleXIcon />
-      </button>
-    </div>
+    <h3>{$_('ocrdialog.header')}</h3>
   {/snippet}
 
   <OcrSettingsSection
@@ -398,8 +367,8 @@ onMount(async () => {
     bind:language
     bind:similarityPercent
     bind:confidencePercent
-    bind:highContrast
-    bind:sampleFps
+    // bind:highContrast
+    // bind:sampleFps
     bind:rangeStart
     bind:rangeEnd
     {rangeValid}
@@ -430,10 +399,6 @@ onMount(async () => {
       onResetRegion={resetSelectedRegion}
       onSelectRegion={selectRegion}
       onUpdateRect={updateRegionRectById}
-      onSetPercent={setSelectedPercent}
-      onSetStyleMode={setSelectedStyleMode}
-      onSetStyle={setSelectedStyle}
-      onSetStyleName={setSelectedStyleName}
       onScrub={(time) => void preview.request(time)}
       onStep={(delta) => preview.step(delta)}
       onJumpPlayhead={() => preview.jumpToPlayhead()}
@@ -455,34 +420,3 @@ onMount(async () => {
     onCancel={() => void task.cancel()}
   />
 </DialogBase>
-
-<style lang="scss">
-@use "../../../util.scss" as *;
-
-.dialog-header-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.5em;
-
-  h3 {
-    margin: 0;
-  }
-
-  .header-close-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 3px;
-    border: none;
-    background: transparent;
-    box-shadow: none;
-    opacity: 0.72;
-    cursor: pointer;
-
-    &:hover:not(:disabled) {
-      opacity: 1;
-    }
-  }
-}
-</style>

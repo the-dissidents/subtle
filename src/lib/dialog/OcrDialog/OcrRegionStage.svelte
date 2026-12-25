@@ -1,7 +1,6 @@
 <script lang="ts">
   import { _ } from 'svelte-i18n';
   import type { OcrPreviewFrame, OcrRect, OcrRoi } from '../../API';
-  import { regionStyleLabel } from './regions';
   import type { DragHandle, OcrRegionState } from './types';
 
   interface Props {
@@ -132,14 +131,13 @@
 >
   <canvas bind:this={canvas}></canvas>
 
-  {#each regions as region, idx (region.id)}
+  {#each regions as region (region.id)}
     <div
       class="region-box"
       class:selected={region.id === selectedRegionId}
       style="left: {region.x * 100}%; top: {region.y * 100}%; width: {region.width * 100}%; height: {region.height * 100}%;"
       onmousedown={(ev) => beginRegionDrag(ev, region.id, 'move')}
     >
-      <span class="region-tag">#{idx + 1} · {regionStyleLabel(region)}</span>
       {#if region.id === selectedRegionId}
         <span class="handle nw" onmousedown={(ev) => beginRegionDrag(ev, region.id, 'nw')}></span>
         <span class="handle n" onmousedown={(ev) => beginRegionDrag(ev, region.id, 'n')}></span>
@@ -174,6 +172,7 @@
 
 .roi-stage {
   position: relative;
+  min-width: 60%;
   max-height: 300px;
   margin: 0 auto;
   overflow: hidden;
@@ -199,27 +198,6 @@
       border-color: #f59e0b;
       background: rgba(245, 158, 11, 0.15);
       z-index: 2;
-    }
-
-    .region-tag {
-      position: absolute;
-      top: -2px;
-      left: -2px;
-      padding: 0 5px;
-      font-size: 74%;
-      font-weight: 600;
-      background: #38bdf8;
-      color: #082f49;
-      white-space: nowrap;
-      max-width: 240px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      pointer-events: none;
-    }
-
-    &.selected .region-tag {
-      background: #f59e0b;
-      color: #451a03;
     }
   }
 

@@ -16,8 +16,8 @@
     language: string;
     similarityPercent: number;
     confidencePercent: number;
-    highContrast: boolean;
-    sampleFps: number;
+    // highContrast: boolean;
+    // sampleFps: number;
     rangeStart: number;
     rangeEnd: number;
     rangeValid: boolean;
@@ -39,8 +39,8 @@
     language = $bindable(),
     similarityPercent = $bindable(),
     confidencePercent = $bindable(),
-    highContrast = $bindable(),
-    sampleFps = $bindable(),
+    // highContrast = $bindable(),
+    // sampleFps = $bindable(),
     rangeStart = $bindable(),
     rangeEnd = $bindable(),
     rangeValid,
@@ -66,8 +66,7 @@
 
 <!-- Mode Switcher -->
 <div class="mode-bar">
-  <button
-    type="button"
+  <button type="button"
     class:selected={mode === 'hardSub'}
     disabled={isRunning || !hasVideoStream}
     onclick={() => {
@@ -77,8 +76,7 @@
   >
     {$_('ocrdialog.mode-hardsub')}
   </button>
-  <button
-    type="button"
+  <button type="button"
     class:selected={mode === 'vobSub'}
     disabled={isRunning || vobSubStreams.length === 0}
     onclick={() => {
@@ -122,8 +120,6 @@
     </select>
     {#if selectedLangInfo && !selectedLangInfo.installed}
       <div class="hint warning">{$_('ocrdialog.lang-not-installed-hint')}</div>
-    {:else}
-      <div class="hint">{$_('ocrdialog.lang-self-contained-hint')}</div>
     {/if}
   </ConfigRow>
 
@@ -180,27 +176,6 @@
       <div class="hint">{$_('ocrdialog.time-range-d')}</div>
     {/if}
   </ConfigRow>
-
-  {#if mode === 'hardSub'}
-    <ConfigRow name={$_('ocrdialog.sampling')}>
-      <div class="inline-controls">
-        <NumberInput
-          min="1"
-          max="8"
-          step="0.5"
-          disabled={isRunning}
-          bind:value={sampleFps}
-          onchange={onPersist}
-        />
-        <span>FPS</span>
-        <label class="checkbox-label">
-          <input type="checkbox" disabled={isRunning} bind:checked={highContrast} onchange={onPersist} />
-          {$_('ocrdialog.high-contrast')}
-        </label>
-      </div>
-      <div class="hint">{$_('ocrdialog.sampling-d')}</div>
-    </ConfigRow>
-  {/if}
 </ConfigTable>
 
 <style lang="scss">
@@ -244,13 +219,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.checkbox-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 8px;
 }
 
 .range-btn {

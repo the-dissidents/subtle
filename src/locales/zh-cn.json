@@ -21,10 +21,6 @@
     "edit-this-entry": "开始编辑当前条目",
     "exchange-channel": "交换频道",
     "extract-subtitle-track": "提取内嵌软字幕",
-    "ocr-hard-subtitles": "识别硬字幕 (OCR)...",
-    "ocr-subtitles": "识别图形/硬字幕 (OCR)",
-    "ocr-vobsub-subtitles": "提取并识别 VobSub 字幕",
-    "ocr-vobsub-unavailable": "提取并识别 VobSub 字幕（无可用 VobSub 轨道）",
     "find-next": "查找下一个",
     "find-previous": "查找上一个",
     "fix-erroneous-overlapping": "修复错误的重叠",
@@ -53,6 +49,10 @@
     "next-entry-single": "下一个条目（单选）",
     "next-entry-with-this-style": "下一个具有这一样式的条目",
     "next-frame": "下一帧",
+    "ocr-hard-subtitles": "识别硬字幕 (OCR)...",
+    "ocr-subtitles": "识别图形/硬字幕 (OCR)",
+    "ocr-vobsub-subtitles": "提取并识别 VobSub 字幕",
+    "ocr-vobsub-unavailable": "提取并识别 VobSub 字幕（无可用 VobSub 轨道）",
     "open-create-tool": "切换到拖拽创建工具",
     "open-references": "打开参考资料工具",
     "open-search": "打开搜索",
@@ -166,8 +166,8 @@
     "fuzzy-replace": "模糊匹配替换",
     "hold-to-create-entry": "按住创建字幕块",
     "import-extracted-track": "导入提取的字幕",
-    "import-ocr-subtitles": "导入 OCR 识别字幕",
     "import-file": "导入文件",
+    "import-ocr-subtitles": "导入 OCR 识别字幕",
     "insert-channel": "添加频道",
     "label": "编辑标签",
     "lint-profile": "编辑拼写检查预设",
@@ -597,7 +597,8 @@
     "any": "所有",
     "clear": "清除",
     "conflicts": "此快捷键与以下命令冲突：\n{list}",
-    "context": {},
+    "context": {
+    },
     "contexts": "上下文",
     "input-keybinding-for-what": "输入 {what} 的快捷键",
     "press-a-key": "请按键",
@@ -820,16 +821,13 @@
     "speedup": "速度",
     "start": "开始识别并导入 SRT",
     "time-range": "识别时间范围",
-    "time-range-d": "只识别该时间段内的字幕（可用于跳过片头/片尾演职员表）；字幕行预探测也只在该范围内抽帧。默认读取编辑器中已设置的入点/出点。",
+    "time-range-d": "只识别该时间段内的字幕（可用于跳过片头/片尾演职员表）。默认读取编辑器中已设置的入点/出点。",
     "time-range-invalid": "结束时间必须晚于起始时间至少 0.2 秒",
     "use-playhead": "当前播放点",
     "vobsub-hint": "直接分离位图流与精确时间戳并自动裁剪白边识别，无需扫描解码视频画面。",
     "vobsub-track": "VobSub 轨道"
   },
   "ok": "确认",
-  "preview": {
-    "playback-speed": "播放倍速"
-  },
   "ppty": {
     "add-to-project": "添加到项目",
     "adjust-framerate": "调轴",
@@ -852,6 +850,9 @@
     "scaling-d": "字幕中的字号和坐标是相对于分辨率（上面的设置值，和媒体真实值无关）计算的。因此，为了便于保持观感一致，可以用这个缩放值来进行整体调整。一般制作字幕时，直接将分辨率设为视频分辨率，然后调整缩放到舒适的大小即可",
     "styles": "样式",
     "title": "标题"
+  },
+  "preview": {
+    "playback-speed": "播放倍速"
   },
   "refs": {
     "parameters": "参数",

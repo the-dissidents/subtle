@@ -228,7 +228,7 @@ function resolveRegionStyleAssignments(
     const styleIds = new Map<SubtitleStyle, number>();
     let nextStyleId = 1;
     const styles = anchors.map((_, index) => {
-        const assignment = assignments[index]!;
+        const assignment = assignments[index];
         if (assignment.type === 'use') return assignment.style;
         const name = assignment.name.trim();
         if (!name) return undefined;
@@ -269,7 +269,7 @@ export function ocrCuesToSubtitles(
     const useAnchors = anchors.length > 0;
     const clusterLines: OcrClusterLine[] = [];
     for (let cueIndex = 0; cueIndex < merged.length; cueIndex++) {
-        const cue = merged[cueIndex]!;
+        const cue = merged[cueIndex];
         for (const rect of cue.rects) {
             const anchorIndex = useAnchors ? anchorIndexForRect(rect, anchors) : rect.track;
             clusterLines.push({
@@ -298,17 +298,17 @@ export function ocrCuesToSubtitles(
     };
 
     for (let lineIndex = 0; lineIndex < clusterLines.length; lineIndex++) {
-        const line = clusterLines[lineIndex]!;
-        const styleIndex = assignment.lineStyles[lineIndex]!;
+        const line = clusterLines[lineIndex];
+        const styleIndex = assignment.lineStyles[lineIndex];
         let style: SubtitleStyle | undefined;
         if (styleIndex < 0) style = getExtraStyle();
         else if (resolved) style = resolved.styles[line.regionIndex];
         else style = legacyStyles[styleIndex];
         if (!style) style = getExtraStyle();
-        let texts = cueTexts[line.cueIndex]!.get(style);
+        let texts = cueTexts[line.cueIndex].get(style);
         if (!texts) {
             texts = [];
-            cueTexts[line.cueIndex]!.set(style, texts);
+            cueTexts[line.cueIndex].set(style, texts);
         }
         texts.push(line.rect.text);
         usedStyles.add(style);
@@ -329,9 +329,9 @@ export function ocrCuesToSubtitles(
     const subs = new Subtitles();
     subs.styles = styleOrder;
     for (let cueIndex = 0; cueIndex < merged.length; cueIndex++) {
-        const bucket = cueTexts[cueIndex]!;
+        const bucket = cueTexts[cueIndex];
         if (bucket.size === 0) continue;
-        const cue = merged[cueIndex]!;
+        const cue = merged[cueIndex];
         const entry = new SubtitleEntry(cue.start, cue.end);
         for (const style of styleOrder) {
             const texts = bucket.get(style);
