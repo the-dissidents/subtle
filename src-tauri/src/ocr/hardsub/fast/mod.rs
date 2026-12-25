@@ -107,6 +107,9 @@ pub(super) fn run_anchor_fast_pipeline(
                 prev_seg_end: window.t_start,
                 has_anchor: false,
                 active: None,
+                last_idle_fail_time: f64::NEG_INFINITY,
+                last_idle_fail_energy: 0.0,
+                idle_fail_streak: 0,
             }
         })
         .collect();

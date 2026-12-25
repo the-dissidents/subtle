@@ -44,7 +44,7 @@ impl ScanWindow {
 }
 
 /// Maximum seconds an active subtitle segment may go without OCR verification.
-const MAX_UNVERIFIED_SPAN_SEC: f64 = 1.25;
+const MAX_UNVERIFIED_SPAN_SEC: f64 = 2.0;
 /// MAD threshold (`0..255`) for idle-state onset detection.
 const IDLE_CHANGE_MAD_THRESHOLD: f32 = 8.0;
 /// Stroke-mask XOR threshold (`0..1`) for idle-state onset detection.

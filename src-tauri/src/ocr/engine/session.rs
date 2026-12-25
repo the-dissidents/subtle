@@ -80,7 +80,7 @@ impl OcrSession {
             )
         })?;
         let intra_threads = (num_cpus::get() / 2).clamp(2, 6);
-        let provider = provider_override().unwrap_or(Provider::Auto);
+        let provider = provider_override().unwrap_or(Provider::Cpu);
         info!(
             "ocr: session ready (intra_threads={intra_threads}, provider={provider:?}, det={}, rec={}, dict={})",
             model_paths.det.display(),
@@ -101,7 +101,7 @@ impl OcrSession {
         SessionOptions {
             intra_threads: self.intra_threads,
             inter_threads: 1,
-            provider: provider_override().unwrap_or(Provider::Auto),
+            provider: provider_override().unwrap_or(Provider::Cpu),
         }
     }
 

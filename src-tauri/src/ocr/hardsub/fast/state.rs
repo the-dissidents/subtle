@@ -31,6 +31,17 @@ const TEMPLATE_PEAK_UPDATE_RATIO: f32 = 1.05;
 const TEXT_SETTLE_ENERGY_RATIO: f32 = 0.08;
 /// Maximum time a text-less candidate is retried before returning to idle.
 const TEXT_SETTLE_MAX_WAIT_SEC: f64 = 1.5;
+/// When an idle frame has no detected subtitle fill and OCR fails, wait at least this many coarse
+/// intervals before trying again unless fill appears. These stroke-only line candidates are mostly
+/// background texture and retrying them every tick wastes most idle-state OCR calls.
+const IDLE_STROKE_ONLY_RETRY_INTERVALS: f64 = 1.5;
+/// Require two consecutive failed attempts before applying the stroke-only retry backoff so
+/// short fade-in transitions are always attempted every coarse tick.
+const IDLE_STROKE_ONLY_MIN_FAILURES: u32 = 2;
+/// Retry immediately if the line's high-pass energy grew noticeably since the failed attempt
+/// (e.g. a fade-in still brightening).
+const IDLE_STROKE_ENERGY_GROWTH_RATIO: f32 = 1.08;
+const IDLE_STROKE_ENERGY_GROWTH_FLOOR: f32 = 0.05;
 
 /// One per-anchor OCR segment before final cue consolidation.
 pub(super) struct CandidateSegment {
@@ -72,6 +83,9 @@ pub(super) struct AnchorTracker {
     pub(super) prev_seg_end: f64,
     pub(super) has_anchor: bool,
     pub(super) active: Option<ActiveLineState>,
+    pub(super) last_idle_fail_time: f64,
+    pub(super) last_idle_fail_energy: f32,
+    pub(super) idle_fail_streak: u32,
 }
 
 /// Shared per-frame services passed into one anchor's state handler.
@@ -305,6 +319,21 @@ fn handle_initial_anchor(
     Ok(())
 }
 
+fn should_skip_stroke_only_retry(
+    stroke_only: bool,
+    fail_streak: u32,
+    elapsed_since_fail: f64,
+    coarse_interval: f64,
+    energy: f32,
+    last_fail_energy: f32,
+) -> bool {
+    stroke_only
+        && fail_streak >= IDLE_STROKE_ONLY_MIN_FAILURES
+        && elapsed_since_fail < coarse_interval * IDLE_STROKE_ONLY_RETRY_INTERVALS
+        && energy <= last_fail_energy * IDLE_STROKE_ENERGY_GROWTH_RATIO
+            + IDLE_STROKE_ENERGY_GROWTH_FLOOR
+}
+
 /// Idle state: wait for emerging subtitle fill, then locate the compensated onset and start a segment.
 fn handle_idle(
     a_idx: usize,
@@ -320,6 +349,9 @@ fn handle_idle(
         && (emerged >= 8 || diff.changed_enough(IDLE_CHANGE_MAD_THRESHOLD, IDLE_CHANGE_STROKE_XOR_THRESHOLD));
 
     if !onset {
+        tr.last_idle_fail_time = f64::NEG_INFINITY;
+        tr.last_idle_fail_energy = 0.0;
+        tr.idle_fail_streak = 0;
         retain_idle_tail(
             &mut tr.ring,
             &mut tr.ring_len,
@@ -332,6 +364,18 @@ fn handle_idle(
     }
 
     let line_bbox = line_bbox.unwrap();
+    let stroke_only = curr_sig.fill_count < 5;
+    let energy = bbox_highpass_energy(&curr_sig, line_bbox);
+    if should_skip_stroke_only_retry(
+        stroke_only,
+        tr.idle_fail_streak,
+        ctx.frame_time - tr.last_idle_fail_time,
+        ctx.coarse_interval,
+        energy,
+        tr.last_idle_fail_energy,
+    ) {
+        return Ok(());
+    }
     let idle_clone = tr.idle_anchor_sig.clone();
     let min_start = tr.prev_seg_end.max(ctx.window.t_start);
     let recognized = ctx.recognize(tr.px_roi, &curr_sig)?;
@@ -339,6 +383,9 @@ fn handle_idle(
         // Background motion/texture can trigger the cheap line trim before a readable subtitle
         // exists. Keep the idle anchor and bounded ring intact so a real fading cue can still be
         // located from the ring history when OCR succeeds on a later coarse tick.
+        tr.last_idle_fail_time = ctx.frame_time;
+        tr.last_idle_fail_energy = energy;
+        tr.idle_fail_streak = tr.idle_fail_streak.saturating_add(1);
         return Ok(());
     };
     let active_bbox = recognized.bbox;
@@ -351,6 +398,9 @@ fn handle_idle(
         ctx.live_frame_dur,
         min_start,
     );
+    tr.last_idle_fail_time = f64::NEG_INFINITY;
+    tr.last_idle_fail_energy = 0.0;
+    tr.idle_fail_streak = 0;
     begin_segment(
         a_idx,
         tr,
@@ -527,6 +577,9 @@ fn drop_unconfirmed_candidate(
     tr.active = None;
     tr.idle_anchor_sig = curr_sig;
     tr.last_idle_time = ctx.frame_time;
+    tr.last_idle_fail_time = f64::NEG_INFINITY;
+    tr.last_idle_fail_energy = 0.0;
+    tr.idle_fail_streak = 0;
     tr.ring_len = 0;
     Ok(())
 }
@@ -546,4 +599,23 @@ pub(super) fn process_anchor_tick(
         return handle_idle(a_idx, tr, segments, curr_sig, line_bbox, ctx);
     }
     handle_active(a_idx, tr, segments, curr_sig, line_bbox, ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stroke_only_idle_retry_backs_off_after_repeated_failures() {
+        // First failure always gets retried on the next coarse tick.
+        assert!(!should_skip_stroke_only_retry(true, 1, 0.36, 0.333, 1.0, 1.0));
+        // Repeated stroke-only failures with flat energy skip the immediate retry.
+        assert!(should_skip_stroke_only_retry(true, 2, 0.36, 0.333, 1.0, 1.0));
+        // A rising fade-in retries immediately.
+        assert!(!should_skip_stroke_only_retry(true, 2, 0.36, 0.333, 1.3, 1.0));
+        // Once the retry interval has passed, try again.
+        assert!(!should_skip_stroke_only_retry(true, 2, 0.72, 0.333, 1.0, 1.0));
+        // Outlined subtitle fills (fill_count >= 5) are never gated.
+        assert!(!should_skip_stroke_only_retry(false, 5, 0.36, 0.333, 0.5, 1.0));
+    }
 }
