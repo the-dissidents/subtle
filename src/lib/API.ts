@@ -35,6 +35,8 @@ export type OcrPreviewFrame = {
 export type OcrDebugCropFrame = {
     width: number,
     height: number,
+    sourceWidth: number,
+    sourceHeight: number,
     time: number,
     anchorIndex: number,
     rgba: Uint8ClampedArray<ArrayBuffer>,
@@ -43,7 +45,10 @@ export type OcrDebugCropFrame = {
 export type OcrDebugRecognizedLine = {
     width: number,
     height: number,
+    sourceWidth: number,
+    sourceHeight: number,
     confidence: number,
+    detectionConfidence: number,
     text: string,
     rgba: Uint8ClampedArray<ArrayBuffer>,
 };
@@ -708,10 +713,12 @@ export const MAPI = {
         const view = new BinaryReader(buf);
         const width = view.readU32();
         const height = view.readU32();
+        const sourceWidth = view.readU32();
+        const sourceHeight = view.readU32();
         const time = view.readF64();
         const anchorIndex = view.readU32();
         const rgba = view.readU8ClampedArray(width * height * 4, { copy: true });
-        return { width, height, time, anchorIndex, rgba };
+        return { width, height, sourceWidth, sourceHeight, time, anchorIndex, rgba };
     },
 
     async ocrGrabDebugRecognizerCrops(taskId: number): Promise<OcrDebugRecognizerCrops> {
@@ -724,10 +731,16 @@ export const MAPI = {
         for (let i = 0; i < count; i++) {
             const width = view.readU32();
             const height = view.readU32();
+            const sourceWidth = view.readU32();
+            const sourceHeight = view.readU32();
             const confidence = view.readF64();
+            const detectionConfidence = view.readF64();
             const text = view.readString();
             const rgba = view.readU8ClampedArray(width * height * 4, { copy: true });
-            lines.push({ width, height, confidence, text, rgba });
+            lines.push({
+                width, height, sourceWidth, sourceHeight, confidence,
+                detectionConfidence, text, rgba,
+            });
         }
         return { time, anchorIndex, lines };
     }

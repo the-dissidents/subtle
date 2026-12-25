@@ -67,7 +67,7 @@
       <div class="debug-label">{$_('ocrdialog.debug-detector-input')}</div>
       {#if crop}
         <div class="debug-meta">
-          {Basic.formatTimestamp(crop.time)} · #{crop.anchorIndex + 1} · {crop.width}×{crop.height}
+          {Basic.formatTimestamp(crop.time)} · #{crop.anchorIndex + 1} · {crop.sourceWidth}×{crop.sourceHeight}
         </div>
         <div class="debug-canvas-wrap detector-wrap">
           <OcrDebugImageCanvas width={crop.width} height={crop.height} rgba={crop.rgba} />
@@ -89,8 +89,10 @@
             {#each recognizer.lines as line, idx}
               <div class="recognizer-line">
                 <div class="line-meta">
-                  #{idx + 1} · {line.text || '∅'} · {line.confidence.toFixed(3)} ·
-                  {line.width}×{line.height}
+                  #{idx + 1} · {line.text || '∅'} ·
+                  OCR {line.confidence.toFixed(3)} ·
+                  DBNet {line.detectionConfidence.toFixed(3)} ·
+                  {line.sourceWidth}×{line.sourceHeight}
                 </div>
                 <div class="line-canvas">
                   <OcrDebugImageCanvas width={line.width} height={line.height} rgba={line.rgba} />

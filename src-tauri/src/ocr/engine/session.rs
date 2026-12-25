@@ -205,7 +205,7 @@ impl OcrSession {
         buf: &GrayBuffer,
         cancel_flag: &AtomicBool,
     ) -> Result<OcrFrameOutput, String> {
-        self.recognize_gray_with_debug(buf, cancel_flag, |_, _, _| {})
+        self.recognize_gray_with_debug(buf, cancel_flag, |_, _, _, _| {})
     }
 
     pub fn recognize_gray_with_debug<F>(
@@ -215,7 +215,7 @@ impl OcrSession {
         on_debug: F,
     ) -> Result<OcrFrameOutput, String>
     where
-        F: FnOnce(&[image::RgbImage], &[OcrLineBox], &[RecognizedLine]),
+        F: FnOnce(&[image::RgbImage], &[OcrLineBox], &[f32], &[RecognizedLine]),
     {
         if buf.is_empty() {
             return Ok(OcrFrameOutput::default());
@@ -245,7 +245,7 @@ impl OcrSession {
         img: &image::RgbImage,
         cancel_flag: &AtomicBool,
     ) -> Result<OcrFrameOutput, String> {
-        self.recognize_rgb_with_debug(img, cancel_flag, |_, _, _| {})
+        self.recognize_rgb_with_debug(img, cancel_flag, |_, _, _, _| {})
     }
 
     pub fn recognize_rgb_with_debug<F>(
@@ -255,7 +255,7 @@ impl OcrSession {
         on_debug: F,
     ) -> Result<OcrFrameOutput, String>
     where
-        F: FnOnce(&[image::RgbImage], &[OcrLineBox], &[RecognizedLine]),
+        F: FnOnce(&[image::RgbImage], &[OcrLineBox], &[f32], &[RecognizedLine]),
     {
         if img.width() == 0 || img.height() == 0 || cancel_flag.load(Ordering::Relaxed) {
             return Ok(OcrFrameOutput::default());
@@ -273,6 +273,7 @@ impl OcrSession {
 
         let mut crops = Vec::with_capacity(detected.len());
         let mut boxes = Vec::with_capacity(detected.len());
+        let mut detection_scores = Vec::with_capacity(detected.len());
         for line in detected {
             let (min_x, min_y, max_x, max_y) = line.bbox.axis_aligned_bounds();
             boxes.push(OcrLineBox {
@@ -281,6 +282,7 @@ impl OcrSession {
                 width: (max_x - min_x) as f32,
                 height: (max_y - min_y) as f32,
             });
+            detection_scores.push(line.score);
             crops.push(line.crop);
         }
         let recognized = {
@@ -288,7 +290,7 @@ impl OcrSession {
             rec.recognize(&crops)
                 .map_err(|e| format!("ONNX OCR 识别执行失败：{e}"))?
         };
-        on_debug(&crops, &boxes, &recognized);
+        on_debug(&crops, &boxes, &detection_scores, &recognized);
 
         let mut blocks = Vec::new();
         for (line_box, rec) in boxes.into_iter().zip(recognized) {

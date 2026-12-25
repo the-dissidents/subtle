@@ -148,7 +148,10 @@ impl Detector {
             map_back(&mut quad, ratio_w, ratio_h, padding_top, image.dimensions());
             // Crop from the original-resolution image after mapping boxes back so small glyphs
             // retain detail instead of being cropped from the downscaled detector input.
-            let crop = crop_perspective(image, &quad)?;
+            // Give the recognizer a little horizontal margin so thin leading/trailing glyphs
+            // (e.g. a leading "I") are not clipped out of the crop.
+            let crop_quad = expanded_crop_quad(&quad, image.width(), image.height());
+            let crop = crop_perspective(image, &crop_quad)?;
             out.push(DetectedLine {
                 bbox: quad,
                 score,
@@ -207,6 +210,46 @@ impl Detector {
     }
 }
 
+/// Expands a line quad horizontally along the text direction before recognizer cropping.
+fn expanded_crop_quad(quad: &Quad, image_w: u32, image_h: u32) -> Quad {
+    const HORIZONTAL_PADDING_RATIO: f32 = 0.50;
+    let mut q = quad.ordered();
+    let pad = q.height_f32() * HORIZONTAL_PADDING_RATIO;
+    if pad <= 0.5 || image_w == 0 || image_h == 0 {
+        return q;
+    }
+    let normalize = |dx: f32, dy: f32| {
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= f32::EPSILON {
+            [1.0, 0.0]
+        } else {
+            [dx / len, dy / len]
+        }
+    };
+    let top = normalize(
+        q.points[1][0] - q.points[0][0],
+        q.points[1][1] - q.points[0][1],
+    );
+    let bottom = normalize(
+        q.points[2][0] - q.points[3][0],
+        q.points[2][1] - q.points[3][1],
+    );
+    let mut dir = normalize(top[0] + bottom[0], top[1] + bottom[1]);
+    if (top[0] + bottom[0]).abs() + (top[1] + bottom[1]).abs() <= f32::EPSILON {
+        dir = [1.0, 0.0];
+    }
+    for idx in [0usize, 3] {
+        q.points[idx][0] -= dir[0] * pad;
+        q.points[idx][1] -= dir[1] * pad;
+    }
+    for idx in [1usize, 2] {
+        q.points[idx][0] += dir[0] * pad;
+        q.points[idx][1] += dir[1] * pad;
+    }
+    q.clip(image_w, image_h);
+    q
+}
+
 fn map_back(quad: &mut Quad, ratio_w: f32, ratio_h: f32, padding_top: u32, size: (u32, u32)) {
     if padding_top > 0 {
         for point in &mut quad.points {
@@ -215,4 +258,19 @@ fn map_back(quad: &mut Quad, ratio_w: f32, ratio_h: f32, padding_top: u32, size:
     }
     quad.scale(ratio_w, ratio_h);
     quad.clip(size.0, size.1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expanded_crop_quad_adds_horizontal_margin_without_changing_bbox() {
+        let quad = Quad::from_xyxy(10.0, 10.0, 40.0, 30.0);
+        let expanded = expanded_crop_quad(&quad, 100, 100);
+        assert!((expanded.width_f32() - 38.0).abs() < 0.01);
+        assert!((expanded.height_f32() - 20.0).abs() < 0.01);
+        let (x0, _, x1, _) = expanded.axis_aligned_bounds();
+        assert_eq!((x0, x1), (6, 44));
+    }
 }

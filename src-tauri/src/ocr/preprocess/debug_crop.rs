@@ -52,12 +52,15 @@ pub fn debug_crop_from_rgb(
     time: f64,
     anchor_idx: usize,
 ) -> OcrDebugCrop {
+    let (source_width, source_height) = rgb.dimensions();
     let (width, height, rgba) = debug_rgba_from_rgb(rgb, Some(DEBUG_CROP_MAX_WIDTH));
     OcrDebugCrop {
         time,
         anchor_idx,
         width,
         height,
+        source_width,
+        source_height,
         rgba,
     }
 }
@@ -71,6 +74,8 @@ pub fn debug_crop_from_gray(buf: &GrayBuffer, time: f64, anchor_idx: usize) -> O
             anchor_idx,
             width: 0,
             height: 0,
+            source_width: buf.width,
+            source_height: buf.height,
             rgba: Vec::new(),
         };
     }
@@ -94,6 +99,8 @@ pub fn debug_crop_from_gray(buf: &GrayBuffer, time: f64, anchor_idx: usize) -> O
         anchor_idx,
         width,
         height,
+        source_width: buf.width,
+        source_height: buf.height,
         rgba,
     }
 }

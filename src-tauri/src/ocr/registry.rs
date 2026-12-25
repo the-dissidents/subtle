@@ -11,6 +11,8 @@ pub(crate) struct OcrDebugCrop {
     pub(crate) anchor_idx: usize,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) source_width: u32,
+    pub(crate) source_height: u32,
     pub(crate) rgba: Vec<u8>,
 }
 
@@ -18,9 +20,12 @@ pub(crate) struct OcrDebugCrop {
 pub(crate) struct OcrDebugRecognizedLine {
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) source_width: u32,
+    pub(crate) source_height: u32,
     pub(crate) rgba: Vec<u8>,
     pub(crate) text: String,
     pub(crate) confidence: f32,
+    pub(crate) detection_confidence: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -162,6 +167,8 @@ mod tests {
             anchor_idx: 1,
             width: 2,
             height: 2,
+            source_width: 4,
+            source_height: 3,
             rgba: vec![255; 16],
         });
         let crop = registry.debug_crop(7).expect("crop");
@@ -175,9 +182,12 @@ mod tests {
                 lines: vec![OcrDebugRecognizedLine {
                     width: 2,
                     height: 1,
+                    source_width: 5,
+                    source_height: 2,
                     rgba: vec![255; 8],
                     text: "hi".to_string(),
                     confidence: 0.9,
+                    detection_confidence: 0.8,
                 }],
             },
         );

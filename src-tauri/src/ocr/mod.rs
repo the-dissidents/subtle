@@ -159,9 +159,11 @@ pub fn ocr_grab_debug_crop(
         .ok()
         .and_then(|reg| reg.debug_crop(task_id))
         .ok_or_else(|| "no debug crop available".to_string())?;
-    let mut buf = Vec::with_capacity(20 + crop.rgba.len());
+    let mut buf = Vec::with_capacity(28 + crop.rgba.len());
     buf.extend_from_slice(&crop.width.to_le_bytes());
     buf.extend_from_slice(&crop.height.to_le_bytes());
+    buf.extend_from_slice(&crop.source_width.to_le_bytes());
+    buf.extend_from_slice(&crop.source_height.to_le_bytes());
     buf.extend_from_slice(&crop.time.to_le_bytes());
     buf.extend_from_slice(&(crop.anchor_idx as u32).to_le_bytes());
     buf.extend_from_slice(&crop.rgba);
@@ -185,7 +187,10 @@ pub fn ocr_grab_debug_recognizer_crops(
     for line in &snapshot.lines {
         buf.extend_from_slice(&line.width.to_le_bytes());
         buf.extend_from_slice(&line.height.to_le_bytes());
+        buf.extend_from_slice(&line.source_width.to_le_bytes());
+        buf.extend_from_slice(&line.source_height.to_le_bytes());
         buf.extend_from_slice(&f64::from(line.confidence).to_le_bytes());
+        buf.extend_from_slice(&f64::from(line.detection_confidence).to_le_bytes());
         buf.extend_from_slice(&(line.text.len() as u32).to_le_bytes());
         buf.extend_from_slice(line.text.as_bytes());
         buf.extend_from_slice(&line.rgba);

@@ -252,21 +252,25 @@ pub(super) fn recognize_frame_roi(
         let out = ocr_session.recognize_rgb_with_debug(
             rgb_buf,
             task_state.cancel_flag(),
-            |crops, _boxes, recognized| {
+            |crops, _boxes, detection_scores, recognized| {
                 let lines = crops
                     .iter()
                     .enumerate()
                     .map(|(idx, crop)| {
+                        let (source_width, source_height) = crop.dimensions();
                         let (width, height, rgba) = debug_rgba_from_rgb(crop, None);
                         let rec = recognized.get(idx);
                         OcrDebugRecognizedLine {
                             width,
                             height,
+                            source_width,
+                            source_height,
                             rgba,
                             text: rec
                                 .map(|r| r.text.trim().to_string())
                                 .unwrap_or_default(),
                             confidence: rec.map_or(0.0, |r| r.score.clamp(0.01, 0.999)),
+                            detection_confidence: detection_scores.get(idx).copied().unwrap_or(0.0),
                         }
                     })
                     .collect();
