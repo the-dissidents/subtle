@@ -4912,7 +4912,7 @@ dependencies = [
 
 [[package]]
 name = "subtle-subtitles"
-version = "0.8.2-a1"
+version = "0.8.3"
 dependencies = [
  "allsorts",
  "anyhow",
