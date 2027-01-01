@@ -27,6 +27,20 @@ const DECODE_BUFFER_BUDGET_BYTES: usize = 96 * 1024 * 1024;
 const DECODE_QUEUE_MIN: usize = 2;
 const DECODE_QUEUE_MAX: usize = 32;
 
+/// Hardware decoding defaults to enabled on Windows (`D3D11VA`) and disabled elsewhere
+/// (`VideoToolbox` frame mapping is slower than software for the serial OCR path).
+/// `SUBTLE_OCR_HWACCEL=0` disables it; any other non-empty value enables it.
+fn ocr_hwaccel_enabled_from_value(value: Option<&str>) -> bool {
+    match value {
+        Some(value) => value != "0",
+        None => cfg!(windows),
+    }
+}
+
+fn ocr_hwaccel_enabled() -> bool {
+    ocr_hwaccel_enabled_from_value(std::env::var("SUBTLE_OCR_HWACCEL").ok().as_deref())
+}
+
 fn decode_queue_depth(frame_w: u32, frame_h: u32) -> usize {
     let bytes_per_frame = (frame_w as usize)
         .saturating_mul(frame_h as usize)
@@ -83,13 +97,12 @@ pub(super) fn run_anchor_fast_pipeline(
                 let demuxer = demux::Demuxer::open(&decode_path)
                     .map_err(|e| format!("无法打开媒体文件：{e}"))?;
                 let index_opt = (video_stream_index >= 0).then_some(video_stream_index as usize);
-                let hw_opt_in = std::env::var("SUBTLE_OCR_HWACCEL").is_ok_and(|v| v != "0");
                 let software_thread_count = (num_cpus::get() * 3 / 4).clamp(2, 8);
                 let video_dec = video::Decoder::create_with_options(
                     &demuxer,
                     index_opt,
                     video::DecoderOptions {
-                        accel: hw_opt_in,
+                        accel: ocr_hwaccel_enabled(),
                         software_thread_count: Some(software_thread_count),
                         map_hardware_frames: true,
                     },
@@ -445,6 +458,14 @@ pub(super) fn run_anchor_fast_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hwaccel_env_override_and_platform_default() {
+        assert!(!ocr_hwaccel_enabled_from_value(Some("0")));
+        assert!(ocr_hwaccel_enabled_from_value(Some("1")));
+        assert!(ocr_hwaccel_enabled_from_value(Some("auto")));
+        assert_eq!(ocr_hwaccel_enabled_from_value(None), cfg!(windows));
+    }
 
     #[test]
     fn decode_queue_depth_scales_with_resolution_and_bounds_memory() {
