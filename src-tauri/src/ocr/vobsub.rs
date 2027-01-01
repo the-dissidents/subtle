@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use log::info;
+use log::{info, warn};
 use tauri::ipc::Channel;
 
 use crate::media::{demux, subtitles, units};
@@ -70,9 +70,8 @@ pub fn run_vobsub_ocr(
     );
     let effective_span = (effective_end - t_start).max(0.1);
     let total_bytes = (demuxer.byte_size() as f64).max(1.0);
-    let timebase = stream_info.timebase();
 
-    let mut sub_decoder = subtitles::BitmapDecoder::create(&demuxer, subtitle_stream_index)
+    let mut sub_decoder = subtitles::Decoder::create(&demuxer, Some(subtitle_stream_index))
         .map_err(|e| format!("打开位图字幕解码器 ({codec_name}) 失败：{e}"))?;
 
     if t_start > 1.0 {
@@ -128,38 +127,18 @@ pub fn run_vobsub_ocr(
             continue;
         }
 
-        let Some(decoded) = sub_decoder.decode_packet(&packet) else {
-            continue;
+        let entry = match sub_decoder.decode_packet(&packet) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => continue,
+            Err(e) => {
+                warn!("vobsub::run_vobsub_ocr: decode warning: {e}");
+                continue;
+            }
         };
 
-        let (pts, base) = decoded
-            .pts
-            .filter(|&p| p > 0 || packet.pts().unwrap_or(0) <= 0)
-            .map(|p| (p, units::DEFAULT_TIMEBASE))
-            .or_else(|| packet.pts().map(|p| (p, timebase)))
-            .or_else(|| packet.dts().map(|d| (d, timebase)))
-            .unwrap_or((0, units::DEFAULT_TIMEBASE));
-
-        let pts_sec = units::Timestamp(pts).to_seconds(base).0.max(0.0);
-        let pkt_dur_sec = if packet.duration() > 0 {
-            units::Timestamp(packet.duration())
-                .to_seconds(timebase)
-                .0
-                .max(0.0)
-        } else {
-            0.0
-        };
-
-        let start_sec = pts_sec + f64::from(decoded.start_ms) / 1000.0;
-        let has_explicit_end =
-            decoded.end_ms > decoded.start_ms && decoded.end_ms < u32::MAX / 2;
-        let mut end_sec = if has_explicit_end {
-            pts_sec + f64::from(decoded.end_ms) / 1000.0
-        } else if pkt_dur_sec > 0.0 {
-            start_sec + pkt_dur_sec
-        } else {
-            start_sec
-        };
+        let start_sec = entry.start.0.max(0.0);
+        let mut end_sec = entry.end.0.max(0.0);
+        let has_explicit_end = end_sec > start_sec + 0.000_5;
 
         if let Some(prev_idx) = open_ended_cue_idx.take()
             && let Some(prev_cue) = cues.get_mut(prev_idx)
@@ -184,22 +163,25 @@ pub fn run_vobsub_ocr(
         }
 
         let has_image = {
-            let bitmap_rects = sub_decoder.bitmap_rects();
-            if bitmap_rects.is_empty() {
+            let raw_rects: Vec<RawBitmapRect<'_>> = entry
+                .rects
+                .iter()
+                .filter_map(|rect| match rect {
+                    subtitles::SubtitleRect::Bitmap { bitmap } => Some(RawBitmapRect {
+                        x: bitmap.x,
+                        y: bitmap.y,
+                        w: bitmap.w,
+                        h: bitmap.h,
+                        indices: &bitmap.indices,
+                        linesize: bitmap.linesize,
+                        palette_argb: &bitmap.palette_argb,
+                    }),
+                    _ => None,
+                })
+                .collect();
+            if raw_rects.is_empty() {
                 false
             } else {
-                let raw_rects: Vec<RawBitmapRect<'_>> = bitmap_rects
-                    .iter()
-                    .map(|r| RawBitmapRect {
-                        x: r.x,
-                        y: r.y,
-                        w: r.w,
-                        h: r.h,
-                        indices: r.indices,
-                        linesize: r.linesize,
-                        palette_argb: &r.palette_argb,
-                    })
-                    .collect();
                 prepare_bitmap_rects(&raw_rects, &mut prepared_buf)
             }
         };
