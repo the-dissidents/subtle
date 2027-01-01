@@ -44,7 +44,6 @@ pub enum OcrSourceConfig {
     HardSub {
         video_stream_index: i32,
         sample_fps: f64,
-        high_contrast: bool,
         /// User-defined / auto-detected recognition regions (tracked independently).
         #[serde(default)]
         anchors: Vec<OcrAnchor>,

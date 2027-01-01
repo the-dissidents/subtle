@@ -91,14 +91,13 @@ pub(super) struct AnchorTracker {
 /// Shared per-frame services passed into one anchor's state handler.
 pub(super) struct TickContext<'a> {
     pub(super) frame_time: f64,
-    pub(super) frame: &'a ffmpeg::frame::Video,
+    pub(super) frame: &'a crate::media::frame::Video,
     pub(super) frame_size: (u32, u32),
     pub(super) anchors: &'a [OcrAnchor],
     pub(super) anchor_idx: usize,
     pub(super) window: ScanWindow,
     pub(super) coarse_interval: f64,
     pub(super) live_frame_dur: f64,
-    pub(super) high_contrast: bool,
     pub(super) confidence_threshold: f32,
     pub(super) ocr_session: &'a mut OcrSession,
     pub(super) roi_extractor: &'a mut RoiExtractor,
@@ -127,7 +126,6 @@ impl TickContext<'_> {
             self.anchors,
             self.anchor_idx,
             curr_sig,
-            self.high_contrast,
             self.confidence_threshold,
             &mut *self.ocr_rgb_buf,
             &mut *self.impression_rgb_buf,

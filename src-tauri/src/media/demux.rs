@@ -11,6 +11,15 @@ use crate::media::{demux, internal::{check, MediaError}, units::{self, Seconds}}
 pub use ffmpeg_next::packet::Packet;
 pub use ffmpeg_next::media::Type as StreamKind;
 
+/// Returns whether a codec name identifies a bitmap subtitle format that carries paletted images.
+#[must_use]
+pub fn is_bitmap_subtitle_codec_name(name: &str) -> bool {
+    matches!(
+        name,
+        "dvd_subtitle" | "hdmv_pgs_subtitle" | "dvb_subtitle" | "xsub" | "dvb_teletext"
+    )
+}
+
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -147,6 +156,24 @@ impl Demuxer {
             },
             stream
         ))
+    }
+
+    pub fn stream_info(&self, index: usize) -> Result<StreamInfo, MediaError> {
+        self.get_stream_from_index(index).map(|(info, _)| info)
+    }
+
+    pub fn stream_kind(&self, index: usize) -> Result<StreamKind, MediaError> {
+        let stream = self.input.stream(index).ok_or_else(|| {
+            MediaError::InternalError(format!("stream_kind: [{index}] invalid stream index"))
+        })?;
+        Ok(stream.parameters().medium())
+    }
+
+    pub fn stream_codec_name(&self, index: usize) -> Result<String, MediaError> {
+        let stream = self.input.stream(index).ok_or_else(|| {
+            MediaError::InternalError(format!("stream_codec_name: [{index}] invalid stream index"))
+        })?;
+        Ok(stream.parameters().id().name().to_owned())
     }
 
     pub fn get_stream_from_kind(

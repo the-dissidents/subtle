@@ -15,7 +15,6 @@
     languages: readonly OcrLanguageInfo[];
     language: string;
     confidencePercent: number;
-    // highContrast: boolean;
     // sampleFps: number;
     rangeStart: number;
     rangeEnd: number;
@@ -37,7 +36,6 @@
     languages,
     language = $bindable(),
     confidencePercent = $bindable(),
-    // highContrast = $bindable(),
     // sampleFps = $bindable(),
     rangeStart = $bindable(),
     rangeEnd = $bindable(),

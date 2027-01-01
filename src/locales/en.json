@@ -782,7 +782,6 @@
     "debug-recognizer-input": "Recognizer line inputs",
     "empty-result": "No valid subtitles were recognized. Adjust the recognition regions, preview position, or OCR language and try again.",
     "header": "Subtitle OCR Conversion",
-    "high-contrast": "enhance subtitle contrast",
     "invalid-region-style": "Fix invalid region style names before starting OCR.",
     "lang-auto": "Auto / Universal Multilingual (50+ Languages)",
     "lang-fallback-badge": "fallback",

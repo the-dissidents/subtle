@@ -48,14 +48,12 @@ const ZOcrMemorized = z.object({
   language: z.string(),
   sampleFps: z.number(),
   confidencePercent: z.optional(z.number()),
-  highContrast: z.boolean(),
 });
 
 const savedSettings = Memorized.$('ocrDialogSettings', ZOcrMemorized, {
   language: 'auto',
   sampleFps: 3,
   confidencePercent: 90,
-  highContrast: false,
 });
 
 let { args, close }: Props = $props();
@@ -99,7 +97,6 @@ let languages = $state<OcrLanguageInfo[]>(FALLBACK_LANGUAGES);
 let language = $state<string>(savedSettings.get().language);
 let sampleFps = $state<number>(savedSettings.get().sampleFps);
 let confidencePercent = $state<number>(savedSettings.get().confidencePercent ?? 90);
-let highContrast = $state<boolean>(savedSettings.get().highContrast);
 let isProbingAnchors = $state<boolean>(false);
 let regions = $state<OcrRegionState[]>([
   createRegion(clampOcrRoi(DEFAULT_OCR_ROI), 0, [], Source.subs.styles),
@@ -147,7 +144,6 @@ function persistSettings() {
     language,
     sampleFps: Math.min(8, Math.max(1, sampleFps)),
     confidencePercent: Math.min(99, Math.max(0, confidencePercent)),
-    highContrast,
   });
 }
 
@@ -305,7 +301,6 @@ async function startOcr() {
             mode: 'hardSub',
             videoStreamIndex: -1,
             sampleFps: Math.min(8, Math.max(1, sampleFps)),
-            highContrast,
             anchors,
           },
     anchors,
@@ -362,7 +357,6 @@ onMount(async () => {
     {languages}
     bind:language
     bind:confidencePercent
-    // bind:highContrast
     // bind:sampleFps
     bind:rangeStart
     bind:rangeEnd

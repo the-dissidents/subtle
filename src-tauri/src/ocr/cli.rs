@@ -50,7 +50,6 @@ struct Options {
     auto_detect_roi: bool,
     anchors: Vec<OcrAnchor>,
     sample_fps: f64,
-    high_contrast: bool,
     confidence_threshold: f32,
     detect_anchors_only: bool,
     show_boxes: bool,
@@ -76,7 +75,6 @@ impl Default for Options {
             auto_detect_roi: true,
             anchors: Vec::new(),
             sample_fps: 3.0,
-            high_contrast: false,
             confidence_threshold: 0.9,
             detect_anchors_only: false,
             show_boxes: false,
@@ -168,7 +166,6 @@ fn parse_args() -> Result<Option<Options>, String> {
             "--confidence" => {
                 opts.confidence_threshold = parse_f64(args.next().as_ref(), "--confidence")? as f32;
             }
-            "--high-contrast" => opts.high_contrast = true,
             "--detect-anchors" => opts.detect_anchors_only = true,
             "--boxes" => opts.show_boxes = true,
             "--progress" => opts.show_progress = true,
@@ -220,8 +217,7 @@ fn print_help() {
            --anchor x,y,w,h[,n] Preset anchor (repeatable); skips probing\n\
            --fps <n>            Coarse sampling rate (default: 3)\n\
            --confidence <0..1>  Hard-sub confidence threshold (default: 0.9)\n\
-           --high-contrast      Enable high-contrast ROI extraction\n\
-           --detect-anchors     Run only Stage 1 anchor probing and print anchors\n\
+             --detect-anchors     Run only Stage 1 anchor probing and print anchors\n\
            --boxes              Print DetectedBoxes events\n\
            --progress           Print progress events\n\
            --srt-out <file>     Write final SRT to a file instead of stdout\n\
@@ -547,7 +543,6 @@ fn run(opts: Options) -> Result<(), String> {
         -1,
         &anchors,
         opts.sample_fps,
-        opts.high_contrast,
         &opts.language,
         opts.confidence_threshold,
         opts.start_time,

@@ -258,14 +258,12 @@ pub fn ocr_start_task(
                 OcrSourceConfig::HardSub {
                     video_stream_index,
                     sample_fps,
-                    high_contrast,
                     anchors,
                 } => hardsub::run_hardsub_ocr(
                     media_path,
                     *video_stream_index,
                     anchors,
                     *sample_fps,
-                    *high_contrast,
                     &config.language,
                     config.confidence_threshold,
                     config.start_time,

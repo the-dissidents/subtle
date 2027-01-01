@@ -178,7 +178,7 @@ fn extra_block_owner(cx: f64, cy: f64, anchors: &[OcrAnchor]) -> Option<usize> {
 
 fn sample_box_impression(
     roi_extractor: &mut RoiExtractor,
-    frame: &ffmpeg::frame::Video,
+    frame: &crate::media::frame::Video,
     frame_size: (u32, u32),
     rect: (f32, f32, f32, f32),
     rgb_buf: &mut image::RgbImage,
@@ -218,14 +218,13 @@ fn sample_box_impression(
 pub(super) fn recognize_frame_roi(
     ocr_session: &mut OcrSession,
     roi_extractor: &mut RoiExtractor,
-    frame: &ffmpeg::frame::Video,
+    frame: &crate::media::frame::Video,
     frame_time: f64,
     px_roi: (u32, u32, u32, u32),
     frame_size: (u32, u32),
     anchors: &[OcrAnchor],
     anchor_idx: usize,
     curr_sig: &RoiSignature,
-    high_contrast: bool,
     confidence_threshold: f32,
     rgb_buf: &mut image::RgbImage,
     impression_rgb_buf: &mut image::RgbImage,
@@ -247,7 +246,7 @@ pub(super) fn recognize_frame_roi(
     {
         (cached.out.clone(), cached.ocr_size)
     } else {
-        roi_extractor.extract_rgb_for_ocr(frame, ocr_px_roi, high_contrast, rgb_buf)?;
+        roi_extractor.extract_rgb_for_ocr(frame, ocr_px_roi, rgb_buf)?;
         task_state.set_debug_crop(debug_crop_from_rgb(rgb_buf, frame_time, anchor_idx));
         let out = ocr_session.recognize_rgb_with_debug(
             rgb_buf,

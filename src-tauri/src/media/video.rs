@@ -7,10 +7,20 @@ use num_traits::ToPrimitive;
 
 use crate::media::{accel, demux, disjoint_interval_set::DisjointIntervalSet, frame, internal::{MediaError, check}, units::{Seconds, Timestamp, Rational, DEFAULT_TIMEBASE}};
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DecoderOptions {
+    pub accel: bool,
+    /// Optional software-decode frame-thread cap. Hardware decode keeps its own low thread cap.
+    pub software_thread_count: Option<usize>,
+    /// Map hardware frames zero-copy to CPU-accessible planes instead of copying via `transfer_data`.
+    pub map_hardware_frames: bool,
+}
+
 #[derive(Getters, CopyGetters)]
 pub struct Decoder {
     inner: codec::decoder::Video,
     accelerator: Option<accel::HardwareDecoder>,
+    map_hardware_frames: bool,
 
     #[getset(get = "pub")]
     stream_info: demux::StreamInfo,
@@ -27,17 +37,64 @@ pub struct Decoder {
     /// will be inaccurate in case of VFR
     #[getset(get_copy = "pub")]
     framerate: Rational,
+
+    #[getset(get_copy = "pub")]
+    nominal_frame_duration: f64,
+}
+
+fn stream_nominal_frame_duration(stream: &ffmpeg::Stream<'_>) -> f64 {
+    for r in [stream.avg_frame_rate(), stream.rate()] {
+        let num = f64::from(r.numerator());
+        let den = f64::from(r.denominator());
+        if num > 1.0 && den > 0.0 {
+            let dur = den / num;
+            if (0.005..=0.125).contains(&dur) {
+                return dur;
+            }
+        }
+    }
+    1.0 / 24.0
+}
+
+/// Scales display width by the sample aspect ratio.
+#[must_use]
+pub fn display_width(raw_width: u32, sample_aspect_ratio: Rational) -> u32 {
+    if sample_aspect_ratio.0 <= 0 || sample_aspect_ratio.1 <= 0 {
+        return raw_width.max(1);
+    }
+    i64::from(raw_width)
+        .rescale(Rational(1, 1), sample_aspect_ratio)
+        .try_into()
+        .unwrap_or(raw_width)
+        .max(1)
 }
 
 impl Decoder {
     pub fn create(
         demuxer: &demux::Demuxer, index: Option<usize>, accel: bool
     ) -> Result<Decoder, MediaError> {
+        Self::create_with_options(
+            demuxer,
+            index,
+            DecoderOptions {
+                accel,
+                software_thread_count: None,
+                map_hardware_frames: false,
+            },
+        )
+    }
+
+    pub fn create_with_options(
+        demuxer: &demux::Demuxer,
+        index: Option<usize>,
+        options: DecoderOptions,
+    ) -> Result<Decoder, MediaError> {
         let (stream_info, stream) = match index {
             Some(i) => demuxer.get_stream_from_index(i),
             None => demuxer.get_stream_from_kind(demux::StreamKind::Video)
         }?;
         let index = stream_info.index();
+        let nominal_frame_duration = stream_nominal_frame_duration(&stream);
 
         let codec = decoder::find(stream.parameters().id()).ok_or(
             MediaError::InternalError(
@@ -48,7 +105,7 @@ impl Decoder {
         let mut decoder_ctx = codec::Context::new_with_codec(codec).decoder();
 
         let accelerator_name =
-            if !accel { "" }
+            if !options.accel { "" }
             else if cfg!(windows) { "d3d11va" }
             else if cfg!(target_os = "macos") { "videotoolbox" }
             else { "" };
@@ -75,7 +132,9 @@ impl Decoder {
         let thread_count = if accelerator.is_some() {
             num_cpus::get().clamp(1, 3)
         } else {
-            num_cpus::get().min(16)
+            options
+                .software_thread_count
+                .unwrap_or_else(|| num_cpus::get().min(16))
         };
         decoder_ctx.set_threading(codec::threading::Config {
             kind: codec::threading::Type::Frame,
@@ -121,14 +180,25 @@ impl Decoder {
             is_vfr,
             original_size: (decoder.width(), decoder.height()),
             sample_aspect_ratio,
+            nominal_frame_duration,
+            map_hardware_frames: options.map_hardware_frames,
             inner: decoder, accelerator,
         })
+    }
+
+    #[must_use]
+    pub fn hardware_accelerated(&self) -> bool {
+        self.accelerator.is_some()
     }
 
     pub fn flush(&mut self) {
         self.inner.flush();
         self.stream_info.byte_pos_can_update = true;
         self.stream_info.byte_pos = -1;
+    }
+
+    pub fn send_eof(&mut self) {
+        let _ = self.inner.send_eof();
     }
 
     pub fn feed(&mut self, packet: &demux::Packet) -> Result<(), MediaError> {
@@ -176,7 +246,11 @@ impl Decoder {
 
         if self.accelerator.is_some() && accel::HardwareDecoder::is_hw_frame(&decoded) {
             let mut sw_frame = frame::VideoData::empty();
-            check!(accel::HardwareDecoder::transfer_frame(&decoded, &mut sw_frame))?;
+            if self.map_hardware_frames {
+                check!(accel::HardwareDecoder::map_frame(&decoded, &mut sw_frame))?;
+            } else {
+                check!(accel::HardwareDecoder::transfer_frame(&decoded, &mut sw_frame))?;
+            }
             decoded = sw_frame;
         }
 

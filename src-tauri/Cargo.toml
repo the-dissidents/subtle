@@ -57,6 +57,8 @@ allsorts = "0.16.0"
 anyhow = "1.0.100"
 zstd = "0.13.3"
 rapidfuzz = "0.5.0"
+yuv = { version = "0.8.24", default-features = false, features = ["avx", "sse", "rdm"] }
+pic-scale = { version = "0.7.19", default-features = false, features = ["neon", "rdm", "sse", "avx"] }
 
 [target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
 image = { version = "0.25.10", default-features = false }

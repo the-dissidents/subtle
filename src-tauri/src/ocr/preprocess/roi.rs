@@ -1,5 +1,5 @@
-use ffmpeg::{format, software::scaling};
-
+use crate::media::frame::Video as FrameVideo;
+use crate::media::pixel::FrameProcessor;
 use crate::ocr::OcrRoi;
 
 use super::gray::GrayBuffer;
@@ -26,348 +26,64 @@ pub fn compute_pixel_roi(frame_w: u32, frame_h: u32, roi: &OcrRoi) -> (u32, u32,
     (x, y, w, h)
 }
 
-#[inline]
-fn has_direct_8bit_luma_plane(fmt: format::Pixel) -> (bool, bool) {
-    match fmt {
-        format::Pixel::YUVJ420P
-        | format::Pixel::YUVJ422P
-        | format::Pixel::YUVJ444P
-        | format::Pixel::YUVJ440P
-        | format::Pixel::GRAY8 => (true, true),
-        format::Pixel::YUV420P
-        | format::Pixel::YUV422P
-        | format::Pixel::YUV444P
-        | format::Pixel::YUV440P
-        | format::Pixel::YUV410P
-        | format::Pixel::YUV411P
-        | format::Pixel::NV12
-        | format::Pixel::NV21 => (true, false),
-        _ => (false, false),
-    }
-}
-
-#[inline]
-fn expand_limited_luma(y: u8) -> u8 {
-    let v = (i32::from(y) - 16).max(0);
-    ((v * 255 + 109) / 219).min(255) as u8
-}
-
-#[inline]
-fn yuv_to_rgb(y: i32, d: i32, e: i32, full_range: bool) -> (i32, i32, i32) {
-    if full_range {
-        (
-            (256 * y + 359 * e + 128) >> 8,
-            (256 * y - 88 * d - 183 * e + 128) >> 8,
-            (256 * y + 454 * d + 128) >> 8,
-        )
-    } else {
-        let c = (y - 16).max(0) * 298;
-        (
-            (c + 459 * e + 128) >> 8,
-            (c - 55 * d - 136 * e + 128) >> 8,
-            (c + 541 * d + 128) >> 8,
-        )
-    }
-}
-
-#[inline]
-fn enhance_channel(value: i32, high_contrast: bool) -> u8 {
-    let clamped = value.clamp(0, 255) as u32;
-    if !high_contrast {
-        clamped as u8
-    } else if clamped < 88 {
-        ((clamped * 36) / 88) as u8
-    } else {
-        (36 + ((clamped - 88) * 219) / (255 - 88)).min(255) as u8
-    }
-}
-
-/// Extracts ROI grayscale slices during fast frame-difference scanning (zero full-frame swscale
-/// for 8-bit YUV/NV12), and extracts padded 3-channel RGB ROI crops on demand when OCR is triggered.
+/// Extracts ROI grayscale slices during fast frame-difference scanning and padded 3-channel RGB
+/// ROI crops on demand when OCR is triggered, using the shared media frame processor.
 pub struct RoiExtractor {
-    gray_scaler: Option<(format::Pixel, u32, u32, scaling::Context)>,
-    gray_frame: ffmpeg::frame::Video,
-    rgb_scaler: Option<(format::Pixel, u32, u32, scaling::Context)>,
-    rgb_frame: ffmpeg::frame::Video,
+    processor: FrameProcessor,
 }
 
 impl RoiExtractor {
     pub fn new() -> Self {
         Self {
-            gray_scaler: None,
-            gray_frame: ffmpeg::frame::Video::empty(),
-            rgb_scaler: None,
-            rgb_frame: ffmpeg::frame::Video::empty(),
+            processor: FrameProcessor::new(),
         }
     }
 
     pub fn extract(
         &mut self,
-        decoded: &ffmpeg::frame::Video,
+        frame: &FrameVideo,
         px_roi: (u32, u32, u32, u32),
         out: &mut GrayBuffer,
     ) -> Result<(), String> {
-        let (rx, ry, rw, rh) = px_roi;
-        let fw = decoded.width();
-        let fh = decoded.height();
-        if rw == 0 || rh == 0 || rx + rw > fw || ry + rh > fh {
-            return Err("invalid ROI bounds for video frame".to_string());
-        }
-
-        let fmt = decoded.format();
-        let (direct_luma, always_full_range) = has_direct_8bit_luma_plane(fmt);
-
-        if direct_luma {
-            let is_full_range =
-                always_full_range || decoded.color_range() == ffmpeg::color::Range::JPEG;
-            let stride = decoded.stride(0);
-            let plane = decoded.data(0);
-            out.resize_fill(rw, rh, 0);
-
-            for row_idx in 0..rh as usize {
-                let src_offset = (ry as usize + row_idx) * stride + (rx as usize);
-                let src_slice = &plane[src_offset..src_offset + (rw as usize)];
-                let dst_slice =
-                    &mut out.data[row_idx * (rw as usize)..(row_idx + 1) * (rw as usize)];
-                if is_full_range {
-                    dst_slice.copy_from_slice(src_slice);
-                } else {
-                    for (d, &s) in dst_slice.iter_mut().zip(src_slice.iter()) {
-                        *d = expand_limited_luma(s);
-                    }
-                }
-            }
-            return Ok(());
-        }
-
-        let needs_recreate = match &self.gray_scaler {
-            Some((cached_fmt, cw, ch, _)) => *cached_fmt != fmt || *cw != fw || *ch != fh,
-            None => true,
-        };
-
-        if needs_recreate {
-            let ctx = scaling::Context::get(
-                fmt,
-                fw,
-                fh,
-                format::Pixel::GRAY8,
-                fw,
-                fh,
-                scaling::Flags::FAST_BILINEAR,
-            )
-            .map_err(|e| format!("swscale GRAY8 init failed: {e}"))?;
-            self.gray_scaler = Some((fmt, fw, fh, ctx));
-        }
-
-        let (_, _, _, ctx) = self.gray_scaler.as_mut().unwrap();
-        ctx.run(decoded, &mut self.gray_frame)
-            .map_err(|e| format!("swscale GRAY8 conversion failed: {e}"))?;
-
-        let stride = self.gray_frame.stride(0);
-        let plane = self.gray_frame.data(0);
-        out.resize_fill(rw, rh, 0);
-
-        for row_idx in 0..rh as usize {
-            let src_offset = (ry as usize + row_idx) * stride + (rx as usize);
-            let dst_offset = row_idx * (rw as usize);
-            out.data[dst_offset..dst_offset + (rw as usize)]
-                .copy_from_slice(&plane[src_offset..src_offset + (rw as usize)]);
-        }
-
+        let (_, _, rw, rh) = px_roi;
+        self.processor
+            .extract_gray_into(frame, px_roi, &mut out.data)
+            .map_err(|e| e.to_string())?;
+        out.width = rw;
+        out.height = rh;
         Ok(())
     }
 
-    /// Converts a sub-rectangle `(rx, ry, rw, rh)` of `decoded` directly from 8-bit YUV/NV12/GRAY8
-    /// planes into `out_rgb` (with `(pad_x, pad_y)` border and `scale`x magnification), completely
-    /// avoiding full-frame 1080p/4K `swscale` RGB conversion! Falls back to `swscale` for 10-bit/exotic formats.
     fn extract_subrect_into_rgb(
         &mut self,
-        decoded: &ffmpeg::frame::Video,
+        frame: &FrameVideo,
         px_rect: (u32, u32, u32, u32),
         scale: u32,
         pad_x: u32,
         pad_y: u32,
-        high_contrast: bool,
         out_rgb: &mut image::RgbImage,
     ) -> Result<(), String> {
-        let (rx, ry, rw, rh) = px_rect;
-        let fw = decoded.width();
-        let fh = decoded.height();
-        if rw == 0 || rh == 0 || rx + rw > fw || ry + rh > fh {
-            return Err("invalid ROI bounds for RGB extraction".to_string());
-        }
-
-        let scale = scale.max(1);
-        let content_w = rw * scale;
-        let content_h = rh * scale;
-        let ow = content_w + pad_x * 2;
-        let oh = content_h + pad_y * 2;
-
+        let (ow, oh) = FrameProcessor::rgb_output_size(px_rect, scale, pad_x, pad_y);
         if out_rgb.width() != ow || out_rgb.height() != oh {
             *out_rgb = image::RgbImage::new(ow, oh);
         }
-        let dst_buf = out_rgb.as_mut();
-        dst_buf.fill(16);
-
-        let fmt = decoded.format();
-        let is_jpeg_range = matches!(
-            fmt,
-            format::Pixel::YUVJ420P | format::Pixel::YUVJ422P | format::Pixel::YUVJ444P
-        ) || decoded.color_range() == ffmpeg::color::Range::JPEG;
-
-        let fast_planar_handled = match fmt {
-            format::Pixel::YUV420P
-            | format::Pixel::YUVJ420P
-            | format::Pixel::YUV422P
-            | format::Pixel::YUVJ422P
-            | format::Pixel::YUV444P
-            | format::Pixel::YUVJ444P => {
-                let (ss_x, ss_y) = match fmt {
-                    format::Pixel::YUV420P | format::Pixel::YUVJ420P => (1usize, 1usize),
-                    format::Pixel::YUV422P | format::Pixel::YUVJ422P => (1usize, 0usize),
-                    _ => (0usize, 0usize),
-                };
-                let y_stride = decoded.stride(0);
-                let u_stride = decoded.stride(1);
-                let v_stride = decoded.stride(2);
-                let y_plane = decoded.data(0);
-                let u_plane = decoded.data(1);
-                let v_plane = decoded.data(2);
-
-                for cy in 0..content_h {
-                    let sy = (ry + cy / scale) as usize;
-                    let y_row = &y_plane[sy * y_stride..];
-                    let u_row = &u_plane[(sy >> ss_y) * u_stride..];
-                    let v_row = &v_plane[(sy >> ss_y) * v_stride..];
-                    let dst_start = (((cy + pad_y) * ow + pad_x) as usize) * 3;
-                    let dst_row = &mut dst_buf[dst_start..dst_start + (content_w as usize) * 3];
-
-                    for cx in 0..content_w {
-                        let sx = (rx + cx / scale) as usize;
-                        let y_val = i32::from(y_row[sx]);
-                        let d = i32::from(u_row[sx >> ss_x]) - 128;
-                        let e = i32::from(v_row[sx >> ss_x]) - 128;
-                        let (r, g, b) = yuv_to_rgb(y_val, d, e, is_jpeg_range);
-                        let di = (cx as usize) * 3;
-                        dst_row[di] = enhance_channel(r, high_contrast);
-                        dst_row[di + 1] = enhance_channel(g, high_contrast);
-                        dst_row[di + 2] = enhance_channel(b, high_contrast);
-                    }
-                }
-                true
-            }
-            format::Pixel::NV12 | format::Pixel::NV21 => {
-                // Native output format of macOS VideoToolbox & Windows D3D11VA hardware decoders!
-                let nv21 = fmt == format::Pixel::NV21;
-                let y_stride = decoded.stride(0);
-                let uv_stride = decoded.stride(1);
-                let y_plane = decoded.data(0);
-                let uv_plane = decoded.data(1);
-
-                for cy in 0..content_h {
-                    let sy = (ry + cy / scale) as usize;
-                    let y_row = &y_plane[sy * y_stride..];
-                    let uv_row = &uv_plane[(sy >> 1) * uv_stride..];
-                    let dst_start = (((cy + pad_y) * ow + pad_x) as usize) * 3;
-                    let dst_row = &mut dst_buf[dst_start..dst_start + (content_w as usize) * 3];
-
-                    for cx in 0..content_w {
-                        let sx = (rx + cx / scale) as usize;
-                        let y_val = i32::from(y_row[sx]);
-                        let uv_idx = (sx >> 1) * 2;
-                        let (u_raw, v_raw) = if nv21 {
-                            (uv_row[uv_idx + 1], uv_row[uv_idx])
-                        } else {
-                            (uv_row[uv_idx], uv_row[uv_idx + 1])
-                        };
-                        let d = i32::from(u_raw) - 128;
-                        let e = i32::from(v_raw) - 128;
-                        let (r, g, b) = yuv_to_rgb(y_val, d, e, is_jpeg_range);
-                        let di = (cx as usize) * 3;
-                        dst_row[di] = enhance_channel(r, high_contrast);
-                        dst_row[di + 1] = enhance_channel(g, high_contrast);
-                        dst_row[di + 2] = enhance_channel(b, high_contrast);
-                    }
-                }
-                true
-            }
-            format::Pixel::GRAY8 => {
-                let y_stride = decoded.stride(0);
-                let y_plane = decoded.data(0);
-                for cy in 0..content_h {
-                    let sy = (ry + cy / scale) as usize;
-                    let y_row = &y_plane[sy * y_stride..];
-                    let dst_start = (((cy + pad_y) * ow + pad_x) as usize) * 3;
-                    let dst_row = &mut dst_buf[dst_start..dst_start + (content_w as usize) * 3];
-                    for cx in 0..content_w {
-                        let sx = (rx + cx / scale) as usize;
-                        let g = enhance_channel(i32::from(y_row[sx]), high_contrast);
-                        let di = (cx as usize) * 3;
-                        dst_row[di] = g;
-                        dst_row[di + 1] = g;
-                        dst_row[di + 2] = g;
-                    }
-                }
-                true
-            }
-            _ => false,
-        };
-
-        if fast_planar_handled {
-            return Ok(());
-        }
-
-        // Fallback for 10-bit / non-planar pixel formats via swscale
-        let needs_recreate = match &self.rgb_scaler {
-            Some((cached_fmt, cw, ch, _)) => *cached_fmt != fmt || *cw != fw || *ch != fh,
-            None => true,
-        };
-
-        if needs_recreate {
-            let ctx = scaling::Context::get(
-                fmt,
-                fw,
-                fh,
-                format::Pixel::RGB24,
-                fw,
-                fh,
-                scaling::Flags::FAST_BILINEAR,
+        self.processor
+            .extract_rgb_into(
+                frame,
+                px_rect,
+                scale,
+                pad_x,
+                pad_y,
+                out_rgb.as_mut(),
             )
-            .map_err(|e| format!("swscale RGB24 init failed: {e}"))?;
-            self.rgb_scaler = Some((fmt, fw, fh, ctx));
-        }
-
-        let (_, _, _, ctx) = self.rgb_scaler.as_mut().unwrap();
-        ctx.run(decoded, &mut self.rgb_frame)
-            .map_err(|e| format!("swscale RGB24 conversion failed: {e}"))?;
-
-        let stride = self.rgb_frame.stride(0);
-        let plane = self.rgb_frame.data(0);
-
-        for cy in 0..content_h {
-            let sy = ry + (cy / scale);
-            let src_row = &plane[(sy as usize) * stride + (rx as usize) * 3..];
-            let dst_row_start = (((cy + pad_y) * ow + pad_x) as usize) * 3;
-            let dst_row = &mut dst_buf[dst_row_start..dst_row_start + (content_w as usize) * 3];
-
-            for cx in 0..content_w {
-                let sx = (cx / scale) as usize;
-                let di = (cx as usize) * 3;
-                dst_row[di] = enhance_channel(i32::from(src_row[sx * 3]), high_contrast);
-                dst_row[di + 1] = enhance_channel(i32::from(src_row[sx * 3 + 1]), high_contrast);
-                dst_row[di + 2] = enhance_channel(i32::from(src_row[sx * 3 + 2]), high_contrast);
-            }
-        }
-
-        Ok(())
+            .map_err(|e| e.to_string())
     }
 
     /// Converts the live video frame's ROI into a padded 3-channel `image::RgbImage` for DBNet detection.
     pub fn extract_rgb_for_ocr(
         &mut self,
-        decoded: &ffmpeg::frame::Video,
+        frame: &FrameVideo,
         px_roi: (u32, u32, u32, u32),
-        high_contrast: bool,
         out_rgb: &mut image::RgbImage,
     ) -> Result<(), String> {
         let (_, _, rw, rh) = px_roi;
@@ -376,16 +92,16 @@ impl RoiExtractor {
         } else {
             1u32
         };
-        self.extract_subrect_into_rgb(decoded, px_roi, scale, 16, 16, high_contrast, out_rgb)
+        self.extract_subrect_into_rgb(frame, px_roi, scale, 16, 16, out_rgb)
     }
 
     /// Extracts a raw, unenhanced RGB crop of an exact frame rectangle for visual metadata sampling.
     pub fn extract_rgb_unenhanced(
         &mut self,
-        decoded: &ffmpeg::frame::Video,
+        frame: &FrameVideo,
         px_rect: (u32, u32, u32, u32),
         out_rgb: &mut image::RgbImage,
     ) -> Result<(), String> {
-        self.extract_subrect_into_rgb(decoded, px_rect, 1, 0, 0, false, out_rgb)
+        self.extract_subrect_into_rgb(frame, px_rect, 1, 0, 0, out_rgb)
     }
 }

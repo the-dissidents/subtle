@@ -3,6 +3,33 @@ use std::borrow::Cow;
 use anyhow::{Result, bail};
 use image::{ImageBuffer, Rgb, RgbImage, imageops};
 use ndarray::Array4;
+use pic_scale::{
+    ImageSize, ImageStore, ImageStoreMut, ResamplingFunction, Scaler, ThreadingPolicy,
+};
+
+fn resize_rgb(img: &RgbImage, width: u32, height: u32) -> Result<RgbImage> {
+    let source_w = img.width() as usize;
+    let source_h = img.height() as usize;
+    let target_w = width as usize;
+    let target_h = height as usize;
+    if source_w == 0 || source_h == 0 || target_w == 0 || target_h == 0 {
+        bail!("image must have non-zero dimensions");
+    }
+    let source = ImageStore::<u8, 3>::from_slice(img.as_raw(), source_w, source_h)
+        .map_err(|e| anyhow::anyhow!("failed to wrap source image for scaling: {e}"))?;
+    let mut target = RgbImage::new(width, height);
+    let mut target_store = ImageStoreMut::<u8, 3>::from_slice(target.as_mut(), target_w, target_h)
+        .map_err(|e| anyhow::anyhow!("failed to wrap target image for scaling: {e}"))?;
+    let mut scaler = Scaler::new(ResamplingFunction::Bilinear);
+    scaler.set_threading_policy(ThreadingPolicy::Single);
+    let plan = scaler
+        .plan_rgb_resampling(ImageSize::new(source_w, source_h), ImageSize::new(target_w, target_h))
+        .map_err(|e| anyhow::anyhow!("failed to plan image resampling: {e}"))?;
+    plan.resample(&source, &mut target_store)
+        .map_err(|e| anyhow::anyhow!("image resampling failed: {e}"))?;
+    drop(target_store);
+    Ok(target)
+}
 
 pub(crate) fn resize_image_within_bounds(
     img: &RgbImage,
@@ -20,12 +47,7 @@ pub(crate) fn resize_image_within_bounds(
         let ratio = max_side_len as f32 / original_w.max(original_h) as f32;
         let w = ((original_w as f32 * ratio).round() as u32).max(1);
         let h = ((original_h as f32 * ratio).round() as u32).max(1);
-        current = Cow::Owned(imageops::resize(
-            current.as_ref(),
-            w,
-            h,
-            imageops::FilterType::Triangle,
-        ));
+        current = Cow::Owned(resize_rgb(current.as_ref(), w, h)?);
     }
 
     let (w, h) = current.dimensions();
@@ -33,12 +55,7 @@ pub(crate) fn resize_image_within_bounds(
         let ratio = min_side_len as f32 / w.min(h) as f32;
         let new_w = ((w as f32 * ratio).round() as u32).max(1);
         let new_h = ((h as f32 * ratio).round() as u32).max(1);
-        current = Cow::Owned(imageops::resize(
-            current.as_ref(),
-            new_w,
-            new_h,
-            imageops::FilterType::Triangle,
-        ));
+        current = Cow::Owned(resize_rgb(current.as_ref(), new_w, new_h)?);
     }
 
     let (new_w, new_h) = current.dimensions();

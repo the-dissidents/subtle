@@ -2,12 +2,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ffmpeg::codec::{self, subtitle};
-use ffmpeg::error::EAGAIN;
-use log::{info, warn};
+use log::info;
 use tauri::ipc::Channel;
 
-use crate::media::{demux, units};
+use crate::media::{demux, subtitles, units};
 
 use super::{
     OcrCue, OcrDebugRecognizedLine, OcrDebugRecognizerCrops, OcrEvent, OcrRect, OcrTaskState,
@@ -18,17 +16,6 @@ use super::{
     },
     resolve_time_range,
 };
-
-fn is_bitmap_subtitle_codec(id: codec::Id) -> bool {
-    matches!(
-        id,
-        codec::Id::DVD_SUBTITLE
-            | codec::Id::HDMV_PGS_SUBTITLE
-            | codec::Id::DVB_SUBTITLE
-            | codec::Id::XSUB
-            | codec::Id::DVB_TELETEXT
-    )
-}
 
 /// Extracts bitmap frames + exact timestamps directly from an embedded VobSub / bitmap
 /// subtitle stream without decoding any video or audio packets, preprocesses each bitmap
@@ -47,19 +34,24 @@ pub fn run_vobsub_ocr(
 ) -> Result<Option<Vec<OcrCue>>, String> {
     let mut demuxer = demux::Demuxer::open(path).map_err(|e| format!("无法打开媒体文件：{e}"))?;
 
-    let (stream_info, stream) = demuxer
-        .get_stream_from_index(subtitle_stream_index)
+    let stream_info = demuxer
+        .stream_info(subtitle_stream_index)
         .map_err(|e| format!("无效的字幕轨道索引 [{subtitle_stream_index}]：{e}"))?;
 
-    if stream.parameters().medium() != demux::StreamKind::Subtitle {
+    if demuxer
+        .stream_kind(subtitle_stream_index)
+        .map_err(|e| format!("无效的字幕轨道索引 [{subtitle_stream_index}]：{e}"))?
+        != demux::StreamKind::Subtitle
+    {
         return Err(format!("轨道 [{subtitle_stream_index}] 不是字幕流"));
     }
 
-    let codec_id = stream.parameters().id();
-    if !is_bitmap_subtitle_codec(codec_id) {
+    let codec_name = demuxer
+        .stream_codec_name(subtitle_stream_index)
+        .map_err(|e| format!("无效的字幕轨道索引 [{subtitle_stream_index}]：{e}"))?;
+    if !demux::is_bitmap_subtitle_codec_name(&codec_name) {
         return Err(format!(
-            "轨道 [{subtitle_stream_index}] ({}) 不是 VobSub/位图图形字幕，请使用“提取内嵌软字幕”功能",
-            codec_id.name()
+            "轨道 [{subtitle_stream_index}] ({codec_name}) 不是 VobSub/位图图形字幕，请使用“提取内嵌软字幕”功能"
         ));
     }
 
@@ -70,7 +62,7 @@ pub fn run_vobsub_ocr(
         "vobsub: starting OCR path={} stream={} codec={} range={:.2}..{:.2} lang={} confidence={:.2}",
         path.display(),
         subtitle_stream_index,
-        codec_id.name(),
+        codec_name,
         t_start,
         effective_end,
         language,
@@ -79,18 +71,12 @@ pub fn run_vobsub_ocr(
     let effective_span = (effective_end - t_start).max(0.1);
     let total_bytes = (demuxer.byte_size() as f64).max(1.0);
     let timebase = stream_info.timebase();
-    let stream_info_copy = stream_info;
 
-    let codec_ctx = codec::Context::from_parameters(stream.parameters())
-        .map_err(|e| format!("初始化位图字幕解码上下文失败：{e}"))?;
-    let mut sub_dec_builder = codec_ctx.decoder();
-    sub_dec_builder.set_packet_time_base(timebase);
-    let mut sub_decoder = sub_dec_builder
-        .subtitle()
-        .map_err(|e| format!("打开位图字幕解码器 ({}) 失败：{e}", codec_id.name()))?;
+    let mut sub_decoder = subtitles::BitmapDecoder::create(&demuxer, subtitle_stream_index)
+        .map_err(|e| format!("打开位图字幕解码器 ({codec_name}) 失败：{e}"))?;
 
     if t_start > 1.0 {
-        let _ = demuxer.seek_stream(units::Seconds((t_start - 0.5).max(0.0)), &stream_info_copy);
+        let _ = demuxer.seek_stream(units::Seconds((t_start - 0.5).max(0.0)), &stream_info);
         sub_decoder.flush();
     }
 
@@ -142,27 +128,12 @@ pub fn run_vobsub_ocr(
             continue;
         }
 
-        let mut decoded = subtitle::Subtitle::new();
-        let got = match sub_decoder.decode(&packet, &mut decoded) {
-            Ok(g) => g,
-            Err(ffmpeg::Error::Other { errno: EAGAIN }) => false,
-            Err(ffmpeg::Error::InvalidData) => {
-                warn!("vobsub::run_vobsub_ocr: invalid subtitle packet, flushing decoder");
-                sub_decoder.flush();
-                false
-            }
-            Err(e) => {
-                warn!("vobsub::run_vobsub_ocr: decode warning: {e}");
-                false
-            }
+        let Some(decoded) = sub_decoder.decode_packet(&packet) else {
+            continue;
         };
 
-        if !got {
-            continue;
-        }
-
         let (pts, base) = decoded
-            .pts()
+            .pts
             .filter(|&p| p > 0 || packet.pts().unwrap_or(0) <= 0)
             .map(|p| (p, units::DEFAULT_TIMEBASE))
             .or_else(|| packet.pts().map(|p| (p, timebase)))
@@ -179,10 +150,11 @@ pub fn run_vobsub_ocr(
             0.0
         };
 
-        let start_sec = pts_sec + f64::from(decoded.start()) / 1000.0;
-        let has_explicit_end = decoded.end() > decoded.start() && decoded.end() < u32::MAX / 2;
+        let start_sec = pts_sec + f64::from(decoded.start_ms) / 1000.0;
+        let has_explicit_end =
+            decoded.end_ms > decoded.start_ms && decoded.end_ms < u32::MAX / 2;
         let mut end_sec = if has_explicit_end {
-            pts_sec + f64::from(decoded.end()) / 1000.0
+            pts_sec + f64::from(decoded.end_ms) / 1000.0
         } else if pkt_dur_sec > 0.0 {
             start_sec + pkt_dur_sec
         } else {
@@ -211,59 +183,23 @@ pub fn run_vobsub_ocr(
             continue;
         }
 
-        let has_image = unsafe {
-            let bitmap_ptrs: Vec<*const ffmpeg_sys_next::AVSubtitleRect> = decoded
-                .rects()
-                .filter_map(|rect| match rect {
-                    subtitle::Rect::Bitmap(b) => {
-                        let ptr = b.as_ptr();
-                        if !ptr.is_null()
-                            && (*ptr).w > 0
-                            && (*ptr).h > 0
-                            && (*ptr).linesize[0] > 0
-                            && !(*ptr).data[0].is_null()
-                        {
-                            Some(ptr)
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                })
-                .collect();
-
-            if bitmap_ptrs.is_empty() {
+        let has_image = {
+            let bitmap_rects = sub_decoder.bitmap_rects();
+            if bitmap_rects.is_empty() {
                 false
             } else {
-                let mut palettes_storage: Vec<[u32; 256]> = Vec::with_capacity(bitmap_ptrs.len());
-                for &r_ptr in &bitmap_ptrs {
-                    let r = &*r_ptr;
-                    let mut pal = [0u32; 256];
-                    if !r.data[1].is_null() {
-                        let n_col = (r.nb_colors.max(0) as usize).clamp(1, 256);
-                        let pal_slice = std::slice::from_raw_parts(r.data[1].cast::<u32>(), n_col);
-                        pal[..n_col].copy_from_slice(pal_slice);
-                    }
-                    palettes_storage.push(pal);
-                }
-
-                let mut raw_rects: Vec<RawBitmapRect<'_>> = Vec::with_capacity(bitmap_ptrs.len());
-                for (pal_i, &r_ptr) in bitmap_ptrs.iter().enumerate() {
-                    let r = &*r_ptr;
-                    let stride = r.linesize[0] as usize;
-                    let total_plane_bytes = stride * (r.h as usize);
-                    let indices = std::slice::from_raw_parts(r.data[0], total_plane_bytes);
-                    raw_rects.push(RawBitmapRect {
+                let raw_rects: Vec<RawBitmapRect<'_>> = bitmap_rects
+                    .iter()
+                    .map(|r| RawBitmapRect {
                         x: r.x,
                         y: r.y,
-                        w: r.w as u32,
-                        h: r.h as u32,
-                        indices,
-                        linesize: stride,
-                        palette_argb: &palettes_storage[pal_i],
-                    });
-                }
-
+                        w: r.w,
+                        h: r.h,
+                        indices: r.indices,
+                        linesize: r.linesize,
+                        palette_argb: &r.palette_argb,
+                    })
+                    .collect();
                 prepare_bitmap_rects(&raw_rects, &mut prepared_buf)
             }
         };
@@ -404,13 +340,10 @@ mod tests {
 
     #[test]
     fn bitmap_codec_names_match_frontend_filter_set() {
-        assert!(is_bitmap_subtitle_codec(codec::Id::DVD_SUBTITLE));
-        assert_eq!(codec::Id::DVD_SUBTITLE.name(), "dvd_subtitle");
-        assert!(is_bitmap_subtitle_codec(codec::Id::HDMV_PGS_SUBTITLE));
-        assert_eq!(codec::Id::HDMV_PGS_SUBTITLE.name(), "hdmv_pgs_subtitle");
-        assert!(is_bitmap_subtitle_codec(codec::Id::DVB_SUBTITLE));
-        assert_eq!(codec::Id::DVB_SUBTITLE.name(), "dvb_subtitle");
-        assert!(!is_bitmap_subtitle_codec(codec::Id::SUBRIP));
-        assert!(!is_bitmap_subtitle_codec(codec::Id::ASS));
+        assert!(demux::is_bitmap_subtitle_codec_name("dvd_subtitle"));
+        assert!(demux::is_bitmap_subtitle_codec_name("hdmv_pgs_subtitle"));
+        assert!(demux::is_bitmap_subtitle_codec_name("dvb_subtitle"));
+        assert!(!demux::is_bitmap_subtitle_codec_name("subrip"));
+        assert!(!demux::is_bitmap_subtitle_codec_name("ass"));
     }
 }

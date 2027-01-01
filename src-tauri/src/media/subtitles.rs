@@ -1,8 +1,11 @@
+#![allow(clippy::cast_ptr_alignment)]
+
 use std::{collections::VecDeque, slice};
 
 use ffmpeg::codec;
 use ffmpeg::codec::subtitle;
 use ffmpeg::error::EAGAIN;
+use ffmpeg_sys_next::{AVSubtitleRect, avsubtitle_free};
 use getset::{CopyGetters, Getters};
 use log::warn;
 
@@ -140,5 +143,143 @@ impl Decoder {
 
     pub fn get_delta(&mut self) -> VecDeque<SubtitleEntry> {
         std::mem::take(&mut self.entries)
+    }
+}
+
+
+/// Metadata for one decoded bitmap subtitle packet.
+#[derive(Clone, Copy, Debug)]
+pub struct BitmapSubtitleMeta {
+    pub pts: Option<i64>,
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
+/// Borrowed view of one paletted bitmap rectangle from a decoded subtitle frame.
+pub struct BitmapRect<'a> {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub linesize: usize,
+    pub indices: &'a [u8],
+    pub palette_argb: [u32; 256],
+}
+
+/// Decodes bitmap subtitle packets (`VobSub` / `PGS` / `DVB` / `XSUB`) while keeping raw `FFmpeg` pointer
+/// handling inside the media wrapper.
+pub struct BitmapDecoder {
+    inner: codec::decoder::Subtitle,
+    current: subtitle::Subtitle,
+}
+
+impl BitmapDecoder {
+    pub fn create(
+        demuxer: &demux::Demuxer,
+        index: usize,
+    ) -> Result<Self, MediaError> {
+        let (stream_info, stream) = demuxer.get_stream_from_index(index)?;
+        let codec_ctx = check!(codec::Context::from_parameters(stream.parameters()))?;
+        let mut builder = codec_ctx.decoder();
+        builder.set_packet_time_base(stream_info.timebase());
+        let inner = check!(builder.subtitle())?;
+        Ok(Self {
+            inner,
+            current: subtitle::Subtitle::new(),
+        })
+    }
+
+    fn clear_current(&mut self) {
+        unsafe {
+            avsubtitle_free(self.current.as_mut_ptr());
+        }
+        self.current = subtitle::Subtitle::new();
+    }
+
+    pub fn flush(&mut self) {
+        self.inner.flush();
+    }
+
+    /// Decodes one subtitle packet. Returns `None` for EAGAIN, invalid data, or decode warnings.
+    pub fn decode_packet(&mut self, packet: &demux::Packet) -> Option<BitmapSubtitleMeta> {
+        self.clear_current();
+        let got = match self.inner.decode(packet, &mut self.current) {
+            Ok(g) => g,
+            Err(ffmpeg::Error::Other { errno: EAGAIN }) => false,
+            Err(ffmpeg::Error::InvalidData) => {
+                warn!("subtitles::BitmapDecoder: invalid subtitle packet, flushing decoder");
+                self.inner.flush();
+                false
+            }
+            Err(e) => {
+                warn!("subtitles::BitmapDecoder: decode warning: {e}");
+                false
+            }
+        };
+        if !got {
+            return None;
+        }
+        Some(BitmapSubtitleMeta {
+            pts: self.current.pts(),
+            start_ms: self.current.start(),
+            end_ms: self.current.end(),
+        })
+    }
+
+    /// Returns safe views of all valid bitmap rectangles from the most recently decoded packet.
+    pub fn bitmap_rects(&self) -> Vec<BitmapRect<'_>> {
+        let mut out = Vec::new();
+        for rect in self.current.rects() {
+            let subtitle::Rect::Bitmap(bitmap) = rect else {
+                continue;
+            };
+            let ptr: *const AVSubtitleRect = unsafe { bitmap.as_ptr() };
+            if ptr.is_null() {
+                continue;
+            }
+            let r = unsafe { &*ptr };
+            if r.w <= 0
+                || r.h <= 0
+                || r.linesize[0] <= 0
+                || r.data[0].is_null()
+            {
+                continue;
+            }
+            let linesize = usize::try_from(r.linesize[0]).unwrap_or(0);
+            let height = usize::try_from(r.h).unwrap_or(0);
+            if linesize == 0 || height == 0 {
+                continue;
+            }
+            let total_plane_bytes = linesize.saturating_mul(height);
+            let indices =
+                unsafe { slice::from_raw_parts(r.data[0], total_plane_bytes) };
+            let mut palette_argb = [0u32; 256];
+            if !r.data[1].is_null() {
+                let n_col = usize::try_from(r.nb_colors.max(0))
+                    .unwrap_or(0)
+                    .clamp(1, 256);
+                let pal_slice =
+                    unsafe { slice::from_raw_parts(r.data[1].cast::<u32>(), n_col) };
+                palette_argb[..n_col].copy_from_slice(pal_slice);
+            }
+            out.push(BitmapRect {
+                x: r.x,
+                y: r.y,
+                w: r.w.cast_unsigned(),
+                h: r.h.cast_unsigned(),
+                linesize,
+                indices,
+                palette_argb,
+            });
+        }
+        out
+    }
+}
+
+impl Drop for BitmapDecoder {
+    fn drop(&mut self) {
+        unsafe {
+            avsubtitle_free(self.current.as_mut_ptr());
+        }
     }
 }

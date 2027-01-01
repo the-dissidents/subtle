@@ -24,6 +24,10 @@ pub struct Video {
     pub decoded: VideoData,
 }
 
+// SAFETY: A decoded frame exclusively owns its AVBuffer references and is moved between threads
+// without sharing concurrent access (e.g. from a decode thread to the OCR consumer thread).
+unsafe impl Send for Video {}
+
 impl From<Audio> for Frame {
     fn from(value: Audio) -> Self {
         Frame::Audio(value)

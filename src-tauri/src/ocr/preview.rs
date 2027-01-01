@@ -2,10 +2,7 @@
 use std::path::Path;
 
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-use ffmpeg::{Rescale, format, software::scaling};
-
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-use crate::media::{demux, units, video};
+use crate::media::{demux, pixel, units, video};
 
 use tauri::ipc;
 
@@ -27,11 +24,7 @@ pub(super) fn grab_preview_frame_sync(
     }
 
     let sar = decoder.sample_aspect_ratio();
-    let disp_w: u32 = i64::from(raw_w)
-        .rescale(units::Rational(1, 1), sar)
-        .try_into()
-        .unwrap_or(raw_w)
-        .max(1);
+    let disp_w = video::display_width(raw_w, sar);
     let disp_h = raw_h.max(1);
 
     let cap_w = max_width.clamp(160, 1920);
@@ -96,38 +89,15 @@ pub(super) fn grab_preview_frame_sync(
     }
 
     let chosen = best_frame.ok_or_else(|| "无法从视频流解码预览画面".to_string())?;
-    let mut scaler = scaling::Context::get(
-        chosen.decoded.format(),
-        chosen.decoded.width(),
-        chosen.decoded.height(),
-        format::Pixel::RGBA,
-        out_w,
-        out_h,
-        scaling::Flags::BILINEAR,
-    )
-    .map_err(|e| format!("缩放预览画面失败：{e}"))?;
+    let rgba = pixel::scale_to_rgba(&chosen, out_w, out_h).map_err(|e| e.to_string())?;
 
-    let mut rgba_frame = ffmpeg::frame::Video::empty();
-    scaler
-        .run(&chosen.decoded, &mut rgba_frame)
-        .map_err(|e| format!("转换预览画面像素格式失败：{e}"))?;
-
-    let stride = rgba_frame.stride(0);
-    let src_plane = rgba_frame.data(0);
-    let row_bytes = (out_w as usize) * 4;
-    let total_rgba = row_bytes * (out_h as usize);
-
-    let mut buf = Vec::with_capacity(24 + total_rgba);
+    let mut buf = Vec::with_capacity(24 + rgba.len());
     buf.extend_from_slice(&out_w.to_le_bytes());
     buf.extend_from_slice(&out_h.to_le_bytes());
     buf.extend_from_slice(&disp_w.to_le_bytes());
     buf.extend_from_slice(&disp_h.to_le_bytes());
     buf.extend_from_slice(&chosen.meta.time.0.to_le_bytes());
-
-    for y in 0..out_h as usize {
-        let start = y * stride;
-        buf.extend_from_slice(&src_plane[start..start + row_bytes]);
-    }
+    buf.extend_from_slice(&rgba);
 
     Ok(ipc::Response::new(buf))
 }

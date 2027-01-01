@@ -416,7 +416,7 @@ pub fn probe_subtitle_anchors(
             if (grab_t - last_grab_time).abs() >= 0.04 {
                 last_grab_time = grab_t;
 
-                extractor.extract_rgb_for_ocr(&vf.decoded, px_search, false, &mut probe_rgb)?;
+                extractor.extract_rgb_for_ocr(&vf, px_search, &mut probe_rgb)?;
                 let det_boxes = ocr_session.detect_boxes_only(&probe_rgb, cancel_flag)?;
                 actual_frames += 1;
 

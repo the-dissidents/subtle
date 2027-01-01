@@ -782,7 +782,6 @@
     "debug-recognizer-input": "辨識模型行輸入",
     "empty-result": "未辨識到有效字幕，請調整辨識區域、取樣時間或語言設定後重試。",
     "header": "字幕 OCR 辨識轉換",
-    "high-contrast": "增強字幕對比度",
     "invalid-region-style": "請先修正無效的區域樣式名稱。",
     "lang-auto": "自動／多語種通用（50+ 語種自適應）",
     "lang-fallback-badge": "相容回退",

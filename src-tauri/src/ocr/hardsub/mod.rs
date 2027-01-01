@@ -88,7 +88,6 @@ pub fn run_hardsub_ocr(
     video_stream_index: i32,
     preset_anchors: &[OcrAnchor],
     sample_fps: f64,
-    high_contrast: bool,
     language: &str,
     confidence_threshold: f32,
     start_time: Option<f64>,
@@ -106,14 +105,13 @@ pub fn run_hardsub_ocr(
     let window = ScanWindow { t_start, t_end };
     let task_start = Instant::now();
     info!(
-        "hardsub: starting OCR path={} video_stream={} range={:.2}..{} regions={} sample_fps={:.2} high_contrast={} lang={} confidence={:.2}",
+        "hardsub: starting OCR path={} video_stream={} range={:.2}..{} regions={} sample_fps={:.2} lang={} confidence={:.2}",
         path.display(),
         video_stream_index,
         t_start,
         t_end.map_or_else(|| "end".to_string(), |end| format!("{end:.2}")),
         preset_anchors.len(),
         sample_fps,
-        high_contrast,
         language,
         confidence_threshold
     );
@@ -150,7 +148,6 @@ pub fn run_hardsub_ocr(
         &anchors,
         window,
         sample_fps,
-        high_contrast,
         confidence_threshold,
         &mut ocr_session,
         task_state,

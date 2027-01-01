@@ -2,11 +2,10 @@ use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use ffmpeg::error::EAGAIN;
-use log::{info, warn};
+use log::info;
 use tauri::ipc::Channel;
 
-use crate::media::{accel, demux, units};
+use crate::media::{demux, frame, units, video};
 use crate::ocr::{
     OcrAnchor, OcrCue, OcrEvent, OcrRoi, OcrTaskState,
     engine::OcrSession,
@@ -20,8 +19,6 @@ mod roi_ocr;
 mod state;
 use roi_ocr::CachedOcrOutput;
 use state::{AnchorTracker, CandidateSegment, TickContext, process_anchor_tick};
-
-use super::tracking::open_capped_video_decoder;
 
 /// Approximate memory budget for decoded frames queued ahead of the tracking/OCR consumer.
 /// Larger buffers let the decode thread hide decode work during OCR bursts while keeping memory
@@ -48,15 +45,9 @@ struct DecodeInit {
     total_bytes: f64,
 }
 
-struct SendVideoFrame(ffmpeg::frame::Video);
-// SAFETY: A decoded frame is moved exclusively from the decode thread to the consumer thread;
-// only one thread accesses it at a time.
-unsafe impl Send for SendVideoFrame {}
-
 struct DecodeFrame {
-    frame_time: f64,
     pkt_pos: isize,
-    frame: SendVideoFrame,
+    frame: frame::Video,
 }
 
 type DecodeSetup = Result<(DecodeInit, mpsc::Receiver<DecodeFrame>), String>;
@@ -77,7 +68,6 @@ pub(super) fn run_anchor_fast_pipeline(
     anchors: &[OcrAnchor],
     window: ScanWindow,
     sample_fps: f64,
-    high_contrast: bool,
     confidence_threshold: f32,
     ocr_session: &mut OcrSession,
     task_state: &Arc<OcrTaskState>,
@@ -92,29 +82,47 @@ pub(super) fn run_anchor_fast_pipeline(
             let opened = (|| {
                 let demuxer = demux::Demuxer::open(&decode_path)
                     .map_err(|e| format!("无法打开媒体文件：{e}"))?;
-                let (stream_info, video_dec, hw_accel, nominal_frame_dur) =
-                    open_capped_video_decoder(&demuxer, video_stream_index)?;
-                Ok::<_, String>((demuxer, stream_info, video_dec, hw_accel, nominal_frame_dur))
+                let index_opt = (video_stream_index >= 0).then_some(video_stream_index as usize);
+                let hw_opt_in = std::env::var("SUBTLE_OCR_HWACCEL").is_ok_and(|v| v != "0");
+                let software_thread_count = (num_cpus::get() * 3 / 4).clamp(2, 8);
+                let video_dec = video::Decoder::create_with_options(
+                    &demuxer,
+                    index_opt,
+                    video::DecoderOptions {
+                        accel: hw_opt_in,
+                        software_thread_count: Some(software_thread_count),
+                        map_hardware_frames: true,
+                    },
+                )
+                .map_err(|e| format!("打开视频解码器失败：{e}"))?;
+                Ok::<_, String>((demuxer, video_dec))
             })();
-            let (mut demuxer, stream_info, mut video_dec, _hw_accel, nominal_frame_dur) =
-                match opened {
-                    Ok(opened) => opened,
-                    Err(err) => {
-                        let _ = setup_tx.send(Err(err));
-                        return;
-                    }
-                };
-            let frame_w = video_dec.width();
-            let frame_h = video_dec.height();
+            let (mut demuxer, mut video_dec) = match opened {
+                Ok(opened) => opened,
+                Err(err) => {
+                    let _ = setup_tx.send(Err(err));
+                    return;
+                }
+            };
+            let (frame_w, frame_h) = video_dec.original_size();
             if frame_w == 0 || frame_h == 0 {
                 let _ = setup_tx.send(Err("视频帧尺寸无效 (0x0)".to_string()));
                 return;
             }
+            let nominal_frame_dur = video_dec.nominal_frame_duration();
+            let stream_info = *video_dec.stream_info();
+            let target_stream_idx = stream_info.index();
+            info!(
+                "hardsub: opened video decoder stream={} size={}x{} hwaccel={} fps={:.3}",
+                target_stream_idx,
+                frame_w,
+                frame_h,
+                video_dec.hardware_accelerated(),
+                1.0 / nominal_frame_dur.max(0.001)
+            );
 
             let total_duration = demuxer.duration().0.max(0.0);
             let total_bytes = (demuxer.byte_size() as f64).max(1.0);
-            let timebase = stream_info.timebase();
-            let target_stream_idx = stream_info.index();
 
             // Jump straight to the user-selected start point (skipping OP / earlier content).
             if window.t_start > 0.5 {
@@ -136,37 +144,28 @@ pub(super) fn run_anchor_fast_pipeline(
                 return;
             }
 
-            let mut decoded_frame = ffmpeg::frame::Video::empty();
-            let send_decoded =
-                |decoded_frame: &mut ffmpeg::frame::Video, pkt_pos: isize| -> bool {
-                    if decode_task_state.is_cancelled() {
-                        return false;
-                    }
-                    // Read PTS BEFORE mapping/transferring a hardware frame to CPU memory!
-                    let raw_ts = decoded_frame.pts().unwrap_or(decoded_frame.packet().dts);
-                    let frame_time = units::Timestamp(raw_ts).to_seconds(timebase).0;
-                    if !frame_time.is_finite() || frame_time < -0.5 {
-                        return true;
-                    }
-                    let frame_time = frame_time.max(0.0);
-                    if frame_time + 0.02 < window.t_start {
-                        return true;
-                    }
-                    if window.is_past_end(frame_time) {
-                        return false;
-                    }
-                    let frame = SendVideoFrame(std::mem::replace(
-                        decoded_frame,
-                        ffmpeg::frame::Video::empty(),
-                    ));
-                    item_tx
-                        .send(DecodeFrame {
-                            frame_time,
-                            pkt_pos,
-                            frame,
-                        })
-                        .is_ok()
-                };
+            let send_decoded = |vf: frame::Video, pkt_pos: isize| -> bool {
+                if decode_task_state.is_cancelled() {
+                    return false;
+                }
+                let frame_time = vf.meta.time.0;
+                if !frame_time.is_finite() || frame_time < -0.5 {
+                    return true;
+                }
+                let frame_time = frame_time.max(0.0);
+                if frame_time + 0.02 < window.t_start {
+                    return true;
+                }
+                if window.is_past_end(frame_time) {
+                    return false;
+                }
+                item_tx
+                    .send(DecodeFrame {
+                        pkt_pos,
+                        frame: vf,
+                    })
+                    .is_ok()
+            };
 
             let mut stopped = false;
             'scan: while let Some((pkt_stream_idx, packet)) = demuxer.next_packet() {
@@ -178,12 +177,11 @@ pub(super) fn run_anchor_fast_pipeline(
                     continue;
                 }
                 let pkt_pos = packet.position();
-                match video_dec.send_packet(&packet) {
-                    Ok(()) | Err(ffmpeg::Error::Other { errno: EAGAIN }) => {}
-                    Err(_) => continue,
+                if video_dec.feed(&packet).is_err() {
+                    continue;
                 }
-                while video_dec.receive_frame(&mut decoded_frame).is_ok() {
-                    if !send_decoded(&mut decoded_frame, pkt_pos) {
+                while let Ok(Some(vf)) = video_dec.try_receive() {
+                    if !send_decoded(vf, pkt_pos) {
                         stopped = true;
                         break 'scan;
                     }
@@ -191,9 +189,9 @@ pub(super) fn run_anchor_fast_pipeline(
             }
 
             if !stopped {
-                let _ = video_dec.send_eof();
-                while video_dec.receive_frame(&mut decoded_frame).is_ok() {
-                    if !send_decoded(&mut decoded_frame, -1) {
+                video_dec.send_eof();
+                while let Ok(Some(vf)) = video_dec.try_receive() {
+                    if !send_decoded(vf, -1) {
                         break;
                     }
                 }
@@ -225,7 +223,7 @@ pub(super) fn run_anchor_fast_pipeline(
         let coarse_interval = 1.0 / sample_fps.clamp(1.0, 8.0);
         let ring_slot_interval = MIN_RING_SLOT_INTERVAL_SEC.min(coarse_interval * 0.5);
         info!(
-            "hardsub: fast pipeline start stream={} frame={}x{} anchors={} sample_fps={:.2} coarse_interval={:.3}s ring_interval={:.3}s high_contrast={} confidence={:.2} range={:.2}..{}",
+            "hardsub: fast pipeline start stream={} frame={}x{} anchors={} sample_fps={:.2} coarse_interval={:.3}s ring_interval={:.3}s confidence={:.2} range={:.2}..{}",
             target_stream_idx,
             frame_w,
             frame_h,
@@ -233,7 +231,6 @@ pub(super) fn run_anchor_fast_pipeline(
             sample_fps,
             coarse_interval,
             ring_slot_interval,
-            high_contrast,
             confidence_threshold,
             window.t_start,
             window.t_end.map_or_else(|| "end".to_string(), |end| format!("{end:.2}"))
@@ -285,17 +282,13 @@ pub(super) fn run_anchor_fast_pipeline(
         let mut has_seen_frame = false;
         let mut live_frame_dur = nominal_frame_dur;
 
-        let mut sw_frame = ffmpeg::frame::Video::empty();
         let pipeline_start = Instant::now();
         let mut last_report = Instant::now();
         let mut last_detection_report: Option<Instant> = None;
         let mut ocr_cache: Option<CachedOcrOutput> = None;
         let hit_end = std::cell::Cell::new(false);
 
-        let mut step_frame = |decoded_raw: &ffmpeg::frame::Video,
-                              frame_time: f64,
-                              pkt_pos: isize|
-         -> Result<bool, String> {
+        let mut step_frame = |frame: &frame::Video, frame_time: f64, pkt_pos: isize| -> Result<bool, String> {
             if !task_state.wait_if_paused() {
                 return Ok(false);
             }
@@ -324,23 +317,6 @@ pub(super) fn run_anchor_fast_pipeline(
                 return Ok(true);
             }
 
-            let mut mapped_frame = ffmpeg::frame::Video::empty();
-            let frame: &ffmpeg::frame::Video =
-                if accel::HardwareDecoder::is_hw_frame(decoded_raw) {
-                    if accel::HardwareDecoder::map_frame(decoded_raw, &mut mapped_frame).is_ok() {
-                        &mapped_frame
-                    } else {
-                        if let Err(e) =
-                            accel::HardwareDecoder::transfer_frame(decoded_raw, &mut sw_frame)
-                        {
-                            warn!("hardsub::run_anchor_fast_pipeline: hw frame transfer failed: {e}");
-                            return Ok(true);
-                        }
-                        &sw_frame
-                    }
-                } else {
-                    decoded_raw
-                };
             last_buffered_time = frame_time;
 
             for tr in &mut trackers {
@@ -378,7 +354,6 @@ pub(super) fn run_anchor_fast_pipeline(
                     window,
                     coarse_interval,
                     live_frame_dur,
-                    high_contrast,
                     confidence_threshold,
                     ocr_session,
                     roi_extractor: &mut roi_extractor,
@@ -419,7 +394,8 @@ pub(super) fn run_anchor_fast_pipeline(
             let Ok(decoded) = item_rx.recv() else {
                 break;
             };
-            if !step_frame(&decoded.frame.0, decoded.frame_time, decoded.pkt_pos)? {
+            let frame_time = decoded.frame.meta.time.0;
+            if !step_frame(&decoded.frame, frame_time, decoded.pkt_pos)? {
                 break;
             }
             if hit_end.get() {
